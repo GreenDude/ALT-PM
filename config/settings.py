@@ -10,6 +10,9 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
+import os
+import shlex
+import tempfile
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -119,5 +122,22 @@ USE_TZ = True
 STATIC_URL = 'static/'
 
 ALT_PM_RECORDING_FRAGMENT_SECONDS = 900
+
+ALT_PM_TRANSCRIPTION_PROVIDER = os.environ.get("ALT_PM_TRANSCRIPTION_PROVIDER", "command")
+_ALT_PM_DEFAULT_TRANSCRIPTION_COMMAND = [
+    "/path/to/whisper.cpp/build/bin/whisper-cli",
+    "-m",
+    "/path/to/models/ggml-base.en.bin",
+    "-f",
+    "{audio_path}",
+    "-otxt",
+]
+ALT_PM_FASTRTC_WHISPER_CPP_COMMAND = shlex.split(
+    os.environ.get("ALT_PM_FASTRTC_WHISPER_CPP_COMMAND", "")
+) or _ALT_PM_DEFAULT_TRANSCRIPTION_COMMAND
+ALT_PM_TRANSCRIPTION_TIMEOUT_SECONDS = 300
+ALT_PM_OPENAI_TRANSCRIPTION_MODEL = os.environ.get("ALT_PM_OPENAI_TRANSCRIPTION_MODEL", "gpt-4o-transcribe")
+ALT_PM_TRANSCRIPTS_DIR = Path(tempfile.gettempdir()) / "alt-pm-transcripts"
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'

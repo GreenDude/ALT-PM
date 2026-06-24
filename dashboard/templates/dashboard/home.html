@@ -67,8 +67,8 @@
         </section>
 
         <main class="dashboard-grid">
-            <section class="panel span-5">
-                <div class="panel-head">
+            <details class="panel collapsible-panel span-5" data-panel-id="input-queue" open>
+                <summary class="panel-summary">
                     <div>
                         <p class="panel-label">Input queue</p>
                         <h2>Uploaded and recorded audio chunks</h2>
@@ -92,8 +92,9 @@
                         </form>
                         <button class="ghost-button" id="record-toggle" type="button">Start recording</button>
                     </div>
-                </div>
-                <div class="chunk-list">
+                    <span class="collapse-indicator" aria-hidden="true"></span>
+                </summary>
+                <div class="panel-body chunk-list">
                     {% for chunk in audio_chunks %}
                         <article class="chunk-card">
                             <div>
@@ -106,14 +107,24 @@
                             </div>
                         </article>
                         <p class="chunk-details">{{ chunk.details }}</p>
+                    {% empty %}
+                        <article class="empty-card">
+                            <h3>No recordings yet</h3>
+                            <p>Upload a recording or start a new recording to create the first audio chunk.</p>
+                        </article>
                     {% endfor %}
                 </div>
-            </section>
+            </details>
 
-            <section class="panel span-3">
-                <p class="panel-label">Recognition</p>
-                <h2>Detected issue references</h2>
-                <div class="reference-list">
+            <details class="panel collapsible-panel span-3" data-panel-id="issue-references" open>
+                <summary class="panel-summary">
+                    <div>
+                        <p class="panel-label">Recognition</p>
+                        <h2>Detected issue references</h2>
+                    </div>
+                    <span class="collapse-indicator" aria-hidden="true"></span>
+                </summary>
+                <div class="panel-body reference-list">
                     {% for issue in issue_references %}
                         <article class="reference-card">
                             <div>
@@ -124,17 +135,17 @@
                         </article>
                     {% endfor %}
                 </div>
-            </section>
+            </details>
 
-            <section class="panel span-5">
-                <div class="panel-head">
+            <details class="panel collapsible-panel span-5" data-panel-id="transcript" open>
+                <summary class="panel-summary">
                     <div>
                         <p class="panel-label">Transcript</p>
                         <h2>Generated transcript</h2>
                     </div>
-                    <button class="ghost-button" type="button">View full transcript</button>
-                </div>
-                <div class="transcript">
+                    <span class="collapse-indicator" aria-hidden="true"></span>
+                </summary>
+                <div class="panel-body transcript">
                     {% for line in transcript_excerpt %}
                         <article class="transcript-line">
                             <div class="transcript-meta">
@@ -143,14 +154,24 @@
                             </div>
                             <p>{{ line.text }}</p>
                         </article>
+                    {% empty %}
+                        <article class="empty-card">
+                            <h3>No transcript yet</h3>
+                            <p>Transcripts will appear here after a recording is uploaded and processed.</p>
+                        </article>
                     {% endfor %}
                 </div>
-            </section>
+            </details>
 
-            <section class="panel span-3">
-                <p class="panel-label">Errors and warnings</p>
-                <h2>Backend feedback</h2>
-                <div class="error-list">
+            <details class="panel collapsible-panel span-3" data-panel-id="backend-feedback" open>
+                <summary class="panel-summary">
+                    <div>
+                        <p class="panel-label">Errors and warnings</p>
+                        <h2>Backend feedback</h2>
+                    </div>
+                    <span class="collapse-indicator" aria-hidden="true"></span>
+                </summary>
+                <div class="panel-body error-list">
                     {% for error in backend_errors %}
                         <article class="error-card">
                             <strong>Error</strong>
@@ -158,10 +179,10 @@
                         </article>
                     {% endfor %}
                 </div>
-            </section>
+            </details>
 
-            <section class="panel span-8">
-                <div class="panel-head">
+            <details class="panel collapsible-panel span-8" data-panel-id="approval-workflow" open>
+                <summary class="panel-summary">
                     <div>
                         <p class="panel-label">Approval workflow</p>
                         <h2>Proposed issue updates</h2>
@@ -171,9 +192,10 @@
                             <span class="filter-pill">{{ filter_name }}</span>
                         {% endfor %}
                     </div>
-                </div>
+                    <span class="collapse-indicator" aria-hidden="true"></span>
+                </summary>
 
-                <div class="proposal-list">
+                <div class="panel-body proposal-list">
                     {% for proposal in proposals %}
                         <article class="proposal-card">
                             <div class="proposal-header">
@@ -208,9 +230,10 @@
                         </article>
                     {% endfor %}
                 </div>
-            </section>
+            </details>
         </main>
     </div>
     <script src="{% static 'dashboard/recorder.js' %}"></script>
+    <script src="{% static 'dashboard/collapsible-panels.js' %}"></script>
 </body>
 </html>

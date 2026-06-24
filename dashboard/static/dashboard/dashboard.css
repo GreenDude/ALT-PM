@@ -194,6 +194,66 @@ h3 {
     padding: 24px;
 }
 
+.collapsible-panel {
+    overflow: hidden;
+}
+
+.panel-summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 14px;
+    cursor: pointer;
+    list-style: none;
+}
+
+.panel-summary::-webkit-details-marker {
+    display: none;
+}
+
+.panel-summary .input-actions,
+.panel-summary .filter-row {
+    margin-left: auto;
+}
+
+.collapse-indicator {
+    position: relative;
+    flex: 0 0 34px;
+    width: 34px;
+    height: 34px;
+    border: 1px solid rgba(125, 249, 255, 0.24);
+    border-radius: 999px;
+    background: rgba(125, 249, 255, 0.08);
+}
+
+.collapse-indicator::before,
+.collapse-indicator::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    top: 16px;
+    height: 2px;
+    background: var(--teal);
+}
+
+.collapse-indicator::after {
+    transform: rotate(90deg);
+    transition: transform 140ms ease;
+}
+
+.collapsible-panel[open] .collapse-indicator::after {
+    transform: rotate(0deg);
+}
+
+.collapsible-panel:not([open]) {
+    padding-bottom: 24px;
+}
+
+.panel-body {
+    margin-top: 18px;
+}
+
 .panel-head,
 .proposal-header,
 .proposal-body,
@@ -222,7 +282,6 @@ h3 {
 .transcript {
     display: grid;
     gap: 14px;
-    margin-top: 18px;
 }
 
 .recording-meta {
@@ -265,6 +324,7 @@ h3 {
 .proposal-card,
 .error-card,
 .transcript-line,
+.empty-card,
 .value-box {
     border: 1px solid var(--line);
     border-radius: 20px;
@@ -274,7 +334,8 @@ h3 {
 .chunk-card,
 .reference-card,
 .error-card,
-.transcript-line {
+.transcript-line,
+.empty-card {
     padding: 16px 18px;
 }
 
@@ -288,6 +349,7 @@ h3 {
 .reference-card p,
 .error-card p,
 .transcript-line p,
+.empty-card p,
 .rationale {
     margin-bottom: 0;
     color: var(--muted);
