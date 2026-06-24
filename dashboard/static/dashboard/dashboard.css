@@ -1,0 +1,477 @@
+:root {
+    --bg: #0b1020;
+    --panel: rgba(17, 24, 39, 0.92);
+    --panel-strong: #111827;
+    --text: #f3f4f6;
+    --muted: #d1d5db;
+    --line: rgba(125, 249, 255, 0.12);
+    --accent: #ff4fd8;
+    --accent-soft: rgba(255, 79, 216, 0.14);
+    --teal: #7df9ff;
+    --gold: #7df9ff;
+    --green: #7df9ff;
+    --red: #ff7abf;
+    --shadow: 0 24px 60px rgba(2, 6, 23, 0.45);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: "Space Grotesk", sans-serif;
+    color: var(--text);
+    background:
+        radial-gradient(circle at top left, rgba(255, 79, 216, 0.18), transparent 28%),
+        radial-gradient(circle at top right, rgba(125, 249, 255, 0.16), transparent 24%),
+        linear-gradient(180deg, #0f172a 0%, var(--bg) 52%, #050816 100%);
+    min-height: 100vh;
+}
+
+.shell {
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 32px 20px 48px;
+}
+
+.hero {
+    display: grid;
+    grid-template-columns: 2.3fr 1fr;
+    gap: 20px;
+    align-items: stretch;
+    margin-bottom: 24px;
+}
+
+.hero-copy,
+.hero-panel,
+.panel,
+.stat-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 28px;
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(12px);
+}
+
+.hero-copy {
+    padding: 32px;
+}
+
+.hero-panel {
+    padding: 28px;
+    background: linear-gradient(180deg, rgba(255, 79, 216, 0.24), rgba(17, 24, 39, 0.98));
+    color: #f3f4f6;
+}
+
+.eyebrow,
+.panel-label,
+.stat-label,
+.value-label,
+.issue-key {
+    font-family: "IBM Plex Mono", monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 0.78rem;
+}
+
+.eyebrow,
+.panel-label,
+.stat-label,
+.value-label {
+    color: var(--muted);
+}
+
+.hero-panel .panel-label {
+    color: rgba(209, 213, 219, 0.82);
+}
+
+h1,
+h2,
+h3,
+p {
+    margin-top: 0;
+}
+
+h1 {
+    font-size: clamp(2.3rem, 5vw, 4.5rem);
+    line-height: 0.95;
+    margin-bottom: 14px;
+}
+
+h2 {
+    font-size: 1.4rem;
+    margin-bottom: 0;
+}
+
+h3 {
+    font-size: 1rem;
+    margin-bottom: 6px;
+}
+
+.lead {
+    max-width: 56rem;
+    color: var(--muted);
+    font-size: 1.05rem;
+    line-height: 1.6;
+    margin-bottom: 0;
+}
+
+.hero-rules {
+    margin: 16px 0 0;
+    padding-left: 18px;
+    line-height: 1.8;
+}
+
+.stats-grid,
+.dashboard-grid {
+    display: grid;
+    gap: 20px;
+}
+
+.message-stack {
+    display: grid;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.message-card {
+    padding: 14px 18px;
+    border-radius: 18px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    box-shadow: var(--shadow);
+}
+
+.message-card p {
+    margin-bottom: 0;
+    margin-top: 6px;
+    color: var(--muted);
+}
+
+.message-success {
+    border-color: rgba(125, 249, 255, 0.28);
+    background: rgba(125, 249, 255, 0.08);
+}
+
+.message-error {
+    border-color: rgba(255, 79, 216, 0.3);
+    background: rgba(255, 79, 216, 0.08);
+}
+
+.stats-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-bottom: 24px;
+}
+
+.stat-card {
+    padding: 20px 22px;
+}
+
+.stat-card strong {
+    display: block;
+    margin-top: 10px;
+    font-size: 2.1rem;
+}
+
+.dashboard-grid {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+
+.span-3 {
+    grid-column: span 3;
+}
+
+.span-5 {
+    grid-column: span 5;
+}
+
+.span-8 {
+    grid-column: span 8;
+}
+
+.panel {
+    padding: 24px;
+}
+
+.panel-head,
+.proposal-header,
+.proposal-body,
+.action-row,
+.chunk-card,
+.reference-card,
+.transcript-line,
+.filter-row,
+.input-actions {
+    display: flex;
+    gap: 14px;
+}
+
+.panel-head,
+.proposal-header,
+.chunk-card,
+.reference-card {
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+.chunk-list,
+.reference-list,
+.proposal-list,
+.error-list,
+.transcript {
+    display: grid;
+    gap: 14px;
+    margin-top: 18px;
+}
+
+.recording-meta {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+
+.recording-status,
+.recording-timer,
+.recording-hint {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    padding: 7px 12px;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.8rem;
+}
+
+.recording-status,
+.recording-hint {
+    background: rgba(125, 249, 255, 0.08);
+    color: var(--teal);
+}
+
+.recording-status.is-recording {
+    background: rgba(255, 79, 216, 0.14);
+    color: var(--accent);
+}
+
+.recording-timer {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text);
+}
+
+.chunk-card,
+.reference-card,
+.proposal-card,
+.error-card,
+.transcript-line,
+.value-box {
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    background: var(--panel-strong);
+}
+
+.chunk-card,
+.reference-card,
+.error-card,
+.transcript-line {
+    padding: 16px 18px;
+}
+
+.chunk-details {
+    margin: -4px 4px 2px;
+    color: var(--muted);
+    font-size: 0.88rem;
+}
+
+.chunk-card p,
+.reference-card p,
+.error-card p,
+.transcript-line p,
+.rationale {
+    margin-bottom: 0;
+    color: var(--muted);
+    line-height: 1.55;
+}
+
+.chunk-meta,
+.proposal-meta,
+.transcript-meta {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.proposal-card {
+    padding: 20px;
+}
+
+.proposal-body {
+    margin: 18px 0 16px;
+    align-items: stretch;
+}
+
+.value-column {
+    flex: 1;
+}
+
+.value-box {
+    padding: 16px;
+    min-height: 98px;
+    line-height: 1.55;
+}
+
+.proposed {
+    background: rgba(255, 79, 216, 0.1);
+    border-color: rgba(255, 79, 216, 0.24);
+}
+
+.badge,
+.filter-pill,
+.confidence,
+.upload-button,
+button {
+    border-radius: 999px;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.8rem;
+}
+
+.badge,
+.filter-pill,
+.confidence {
+    display: inline-flex;
+    align-items: center;
+    padding: 7px 12px;
+}
+
+.badge-neutral,
+.filter-pill,
+.confidence {
+    background: rgba(125, 249, 255, 0.08);
+}
+
+.badge-pending {
+    background: rgba(125, 249, 255, 0.14);
+    color: var(--teal);
+}
+
+.badge-approved,
+.badge-applied {
+    background: rgba(125, 249, 255, 0.14);
+    color: var(--green);
+}
+
+.badge-rejected,
+.badge-failed {
+    background: rgba(255, 79, 216, 0.14);
+    color: var(--red);
+}
+
+button {
+    border: 1px solid transparent;
+    padding: 11px 16px;
+    cursor: pointer;
+    transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.upload-form input {
+    display: none;
+}
+
+.upload-form {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.upload-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(125, 249, 255, 0.25);
+    padding: 11px 16px;
+    background: rgba(125, 249, 255, 0.08);
+    color: var(--teal);
+    cursor: pointer;
+    transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+button:hover {
+    transform: translateY(-1px);
+}
+
+.upload-button:hover {
+    transform: translateY(-1px);
+    background: rgba(125, 249, 255, 0.14);
+}
+
+.primary-button {
+    background: var(--accent);
+    color: #0b1020;
+    box-shadow: 0 14px 30px rgba(255, 79, 216, 0.28);
+}
+
+.ghost-button {
+    background: transparent;
+    border-color: var(--line);
+    color: var(--teal);
+}
+
+.danger-button {
+    background: transparent;
+    border-color: rgba(255, 79, 216, 0.3);
+    color: var(--red);
+}
+
+.error-card {
+    border-color: rgba(255, 79, 216, 0.18);
+    background: rgba(255, 79, 216, 0.06);
+}
+
+@media (max-width: 1100px) {
+    .hero,
+    .stats-grid,
+    .dashboard-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .span-3,
+    .span-5,
+    .span-8 {
+        grid-column: span 1;
+    }
+}
+
+@media (max-width: 720px) {
+    .shell {
+        padding: 18px 14px 32px;
+    }
+
+    .hero-copy,
+    .hero-panel,
+    .panel {
+        border-radius: 22px;
+    }
+
+    .panel-head,
+    .proposal-header,
+    .proposal-body,
+    .action-row,
+    .chunk-card,
+    .reference-card,
+    .transcript-line,
+    .input-actions {
+        flex-direction: column;
+    }
+
+    .upload-button,
+    .action-row button {
+        width: 100%;
+    }
+
+    .upload-form {
+        width: 100%;
+    }
+}
