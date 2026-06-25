@@ -26,14 +26,19 @@ curl -L -o ~/whisper-models/ggml-base.en.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
 ```
 
-### 3. Configure ALT PM to use the local command
+### 3. Configure ALT PM
 
-```bash
-export ALT_PM_TRANSCRIPTION_PROVIDER=command
-export ALT_PM_FASTRTC_WHISPER_CPP_COMMAND="$(which whisper-cli) -m $HOME/whisper-models/ggml-base.en.bin -f {audio_path} -otxt"
+The default local settings already use:
+
+```text
+ALT_PM_TRANSCRIPTION_PROVIDER = "command"
+ALT_PM_WHISPER_CLI_PATH = which whisper-cli
+ALT_PM_WHISPER_MODEL_PATH = ~/whisper-models/ggml-base.en.bin
 ```
 
-The `{audio_path}` placeholder is replaced with the uploaded or recorded WAV file path.
+If your binary or model lives somewhere else, update those values in `config/settings.py`.
+
+To pull Linear issue references, paste your API key into `LOCAL_LINEAR_API_KEY` in `config/settings.py`.
 
 ### 4. Prepare and run Django
 

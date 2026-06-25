@@ -16,6 +16,7 @@
         data-upload-url="{{ recording_upload_url }}"
         data-fragment-seconds="{{ recording_fragment_seconds }}"
     ></div>
+    <div id="issue-reference-config" data-url="{% url 'dashboard:issue-references-partial' %}"></div>
     <div class="shell">
         {% if messages %}
             <section class="message-stack" aria-label="Upload feedback">
@@ -79,6 +80,10 @@
                         </div>
                     </div>
                     <div class="input-actions">
+                        <form action="{% url 'dashboard:clear-audio-chunks' %}" method="post">
+                            {% csrf_token %}
+                            <button class="ghost-button" type="submit">Clear chunks</button>
+                        </form>
                         <form class="upload-form" action="{% url 'dashboard:home' %}" method="post" enctype="multipart/form-data">
                             {% csrf_token %}
                             <label class="upload-button" for="recording-upload">Upload recording</label>
@@ -110,7 +115,7 @@
                     {% empty %}
                         <article class="empty-card">
                             <h3>No recordings yet</h3>
-                            <p>Upload a recording or start a new recording to create the first audio chunk.</p>
+                            <p>{% if audio_chunks_cleared %}Audio chunks have been cleared for this session.{% else %}Upload a recording or start a new recording to create the first audio chunk.{% endif %}</p>
                         </article>
                     {% endfor %}
                 </div>
@@ -122,18 +127,14 @@
                         <p class="panel-label">Recognition</p>
                         <h2>Detected issue references</h2>
                     </div>
+                    <form action="{% url 'dashboard:refresh-linear-issues' %}" method="post">
+                        {% csrf_token %}
+                        <button class="ghost-button" type="submit">Refresh Linear</button>
+                    </form>
                     <span class="collapse-indicator" aria-hidden="true"></span>
                 </summary>
-                <div class="panel-body reference-list">
-                    {% for issue in issue_references %}
-                        <article class="reference-card">
-                            <div>
-                                <h3>{{ issue.key }}</h3>
-                                <p>{{ issue.title }}</p>
-                            </div>
-                            <span class="confidence">{{ issue.confidence }}</span>
-                        </article>
-                    {% endfor %}
+                <div id="issue-reference-section">
+                    {% include "dashboard/partials/issue_references.html" %}
                 </div>
             </details>
 
@@ -143,6 +144,10 @@
                         <p class="panel-label">Transcript</p>
                         <h2>Generated transcript</h2>
                     </div>
+                    <form action="{% url 'dashboard:clear-generated-transcript' %}" method="post">
+                        {% csrf_token %}
+                        <button class="ghost-button" type="submit">Clear transcript</button>
+                    </form>
                     <span class="collapse-indicator" aria-hidden="true"></span>
                 </summary>
                 <div class="panel-body transcript">
@@ -157,7 +162,7 @@
                     {% empty %}
                         <article class="empty-card">
                             <h3>No transcript yet</h3>
-                            <p>Transcripts will appear here after a recording is uploaded and processed.</p>
+                            <p>{% if generated_transcript_cleared %}The generated transcript has been cleared for this session.{% else %}Transcripts will appear here after a recording is uploaded and processed.{% endif %}</p>
                         </article>
                     {% endfor %}
                 </div>
@@ -169,6 +174,10 @@
                         <p class="panel-label">Errors and warnings</p>
                         <h2>Backend feedback</h2>
                     </div>
+                    <form action="{% url 'dashboard:clear-backend-feedback' %}" method="post">
+                        {% csrf_token %}
+                        <button class="ghost-button" type="submit">Clear feedback</button>
+                    </form>
                     <span class="collapse-indicator" aria-hidden="true"></span>
                 </summary>
                 <div class="panel-body error-list">
@@ -176,6 +185,11 @@
                         <article class="error-card">
                             <strong>Error</strong>
                             <p>{{ error }}</p>
+                        </article>
+                    {% empty %}
+                        <article class="empty-card">
+                            <h3>No backend feedback</h3>
+                            <p>{% if backend_feedback_cleared %}Feedback has been cleared for this session.{% else %}Backend warnings will appear here when they need attention.{% endif %}</p>
                         </article>
                     {% endfor %}
                 </div>
@@ -192,6 +206,10 @@
                             <span class="filter-pill">{{ filter_name }}</span>
                         {% endfor %}
                     </div>
+                    <form action="{% url 'dashboard:clear-proposed-updates' %}" method="post">
+                        {% csrf_token %}
+                        <button class="ghost-button" type="submit">Clear all</button>
+                    </form>
                     <span class="collapse-indicator" aria-hidden="true"></span>
                 </summary>
 
@@ -228,6 +246,11 @@
                                 <button class="danger-button" type="button">Reject</button>
                             </div>
                         </article>
+                    {% empty %}
+                        <article class="empty-card">
+                            <h3>No proposed updates</h3>
+                            <p>{% if proposed_updates_cleared %}Proposed issue updates have been cleared for this session.{% else %}Proposed updates will appear here after transcript analysis identifies issue changes.{% endif %}</p>
+                        </article>
                     {% endfor %}
                 </div>
             </details>
@@ -235,5 +258,6 @@
     </div>
     <script src="{% static 'dashboard/recorder.js' %}"></script>
     <script src="{% static 'dashboard/collapsible-panels.js' %}"></script>
+    <script src="{% static 'dashboard/issue-filters.js' %}"></script>
 </body>
 </html>

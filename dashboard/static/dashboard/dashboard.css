@@ -252,6 +252,25 @@ h3 {
 
 .panel-body {
     margin-top: 18px;
+    max-height: 80vh;
+    overflow-y: auto;
+    padding-right: 6px;
+    scrollbar-color: rgba(125, 249, 255, 0.5) rgba(125, 249, 255, 0.08);
+    scrollbar-width: thin;
+}
+
+.panel-body::-webkit-scrollbar {
+    width: 8px;
+}
+
+.panel-body::-webkit-scrollbar-track {
+    background: rgba(125, 249, 255, 0.08);
+    border-radius: 999px;
+}
+
+.panel-body::-webkit-scrollbar-thumb {
+    background: rgba(125, 249, 255, 0.5);
+    border-radius: 999px;
 }
 
 .panel-head,
@@ -282,6 +301,13 @@ h3 {
 .transcript {
     display: grid;
     gap: 14px;
+}
+
+.status-filter-row {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 18px;
 }
 
 .recording-meta {
@@ -358,11 +384,21 @@ h3 {
 
 .chunk-meta,
 .proposal-meta,
-.transcript-meta {
+.transcript-meta,
+.reference-meta {
     display: flex;
     gap: 10px;
     align-items: center;
     flex-wrap: wrap;
+}
+
+.issue-link {
+    color: var(--teal);
+    text-decoration: none;
+}
+
+.issue-link:hover {
+    text-decoration: underline;
 }
 
 .proposal-card {
@@ -405,6 +441,22 @@ button {
     display: inline-flex;
     align-items: center;
     padding: 7px 12px;
+}
+
+.filter-pill {
+    border: 1px solid rgba(125, 249, 255, 0.25);
+    color: var(--teal);
+    text-decoration: none;
+    cursor: pointer;
+    justify-content: center;
+    padding: 11px 16px;
+    transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.filter-pill.is-active {
+    border-color: rgba(125, 249, 255, 0.25);
+    color: var(--teal);
+    background: rgba(125, 249, 255, 0.14);
 }
 
 .badge-neutral,
@@ -465,6 +517,11 @@ button:hover {
 }
 
 .upload-button:hover {
+    transform: translateY(-1px);
+    background: rgba(125, 249, 255, 0.14);
+}
+
+.filter-pill:hover {
     transform: translateY(-1px);
     background: rgba(125, 249, 255, 0.14);
 }

@@ -1,0 +1,47 @@
+<form class="status-filter-row" method="get" aria-label="Linear status filters">
+    <a
+        class="filter-pill {% if not selected_issue_state %}is-active{% endif %}"
+        href="{% url 'dashboard:home' %}"
+        data-issue-state=""
+    >
+        All
+    </a>
+    {% for state in issue_state_options %}
+        <button
+            class="filter-pill {% if selected_issue_state == state %}is-active{% endif %}"
+            type="submit"
+            name="issue_state"
+            value="{{ state }}"
+            data-issue-state="{{ state }}"
+        >
+            {{ state }}
+        </button>
+    {% endfor %}
+</form>
+<div class="panel-body reference-list">
+    {% for issue in issue_references %}
+        <article class="reference-card">
+            <div>
+                <h3>
+                    <a class="issue-link" href="{{ issue.url }}" target="_blank" rel="noopener noreferrer">
+                        {{ issue.identifier }}
+                    </a>
+                </h3>
+                <p>{{ issue.title }}</p>
+            </div>
+            <div class="reference-meta">
+                {% if issue.team_key %}
+                    <span class="confidence">{{ issue.team_key }}</span>
+                {% endif %}
+                {% if issue.state %}
+                    <span class="confidence">{{ issue.state }}</span>
+                {% endif %}
+            </div>
+        </article>
+    {% empty %}
+        <article class="empty-card">
+            <h3>No Linear issues cached</h3>
+            <p>Add a Linear API key and refresh to pull issue references.</p>
+        </article>
+    {% endfor %}
+</div>
