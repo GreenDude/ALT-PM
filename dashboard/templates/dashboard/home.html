@@ -1,0 +1,239 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ page_title }}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{% static 'dashboard/dashboard.css' %}">
+</head>
+<body>
+    <div
+        id="recording-config"
+        data-upload-url="{{ recording_upload_url }}"
+        data-fragment-seconds="{{ recording_fragment_seconds }}"
+    ></div>
+    <div class="shell">
+        {% if messages %}
+            <section class="message-stack" aria-label="Upload feedback">
+                {% for message in messages %}
+                    <article class="message-card message-{{ message.tags|default:'info' }}">
+                        <strong>{{ message.tags|title|default:"Info" }}</strong>
+                        <p>{{ message }}</p>
+                    </article>
+                {% endfor %}
+            </section>
+        {% endif %}
+
+        <header class="hero">
+            <div class="hero-copy">
+                <p class="eyebrow">Agentic project coordination</p>
+                <h1>{{ workspace_name }}</h1>
+                <p class="lead">
+                    Review locally transcribed meeting audio, inspect extracted issue references,
+                    compare current and proposed tracker values, and apply changes only after human approval.
+                </p>
+            </div>
+            <div class="hero-panel">
+                <p class="panel-label">Workflow guardrails</p>
+                <ul class="hero-rules">
+                    <li>No automatic issue updates</li>
+                    <li>Local transcription by default</li>
+                    <li>Human review before adapter apply</li>
+                </ul>
+            </div>
+        </header>
+
+        <section class="stats-grid" aria-label="Dashboard summary">
+            <article class="stat-card">
+                <span class="stat-label">Audio chunks</span>
+                <strong>{{ summary.audio_chunks }}</strong>
+            </article>
+            <article class="stat-card">
+                <span class="stat-label">Detected issues</span>
+                <strong>{{ summary.detected_issues }}</strong>
+            </article>
+            <article class="stat-card">
+                <span class="stat-label">Pending updates</span>
+                <strong>{{ summary.pending_updates }}</strong>
+            </article>
+            <article class="stat-card">
+                <span class="stat-label">Approval rate</span>
+                <strong>{{ summary.approval_rate }}</strong>
+            </article>
+        </section>
+
+        <main class="dashboard-grid">
+            <details class="panel collapsible-panel span-5" data-panel-id="input-queue" open>
+                <summary class="panel-summary">
+                    <div>
+                        <p class="panel-label">Input queue</p>
+                        <h2>Uploaded and recorded audio chunks</h2>
+                        <div class="recording-meta">
+                            <span class="recording-status" id="recording-status">Idle</span>
+                            <span class="recording-timer" id="recording-timer">00:00</span>
+                            <span class="recording-hint">Fragment interval: {{ recording_fragment_seconds }}s</span>
+                        </div>
+                    </div>
+                    <div class="input-actions">
+                        <form class="upload-form" action="{% url 'dashboard:home' %}" method="post" enctype="multipart/form-data">
+                            {% csrf_token %}
+                            <label class="upload-button" for="recording-upload">Upload recording</label>
+                            <input
+                                id="recording-upload"
+                                name="recording"
+                                type="file"
+                                accept=".mp3,.wav,.m4a,.ogg,audio/*"
+                                onchange="if (this.files.length) { this.form.submit(); }"
+                            >
+                        </form>
+                        <button class="ghost-button" id="record-toggle" type="button">Start recording</button>
+                    </div>
+                    <span class="collapse-indicator" aria-hidden="true"></span>
+                </summary>
+                <div class="panel-body chunk-list">
+                    {% for chunk in audio_chunks %}
+                        <article class="chunk-card">
+                            <div>
+                                <h3>{{ chunk.filename }}</h3>
+                                <p>{{ chunk.source }}</p>
+                            </div>
+                            <div class="chunk-meta">
+                                <span>{{ chunk.length }}</span>
+                                <span class="badge badge-neutral">{{ chunk.status }}</span>
+                            </div>
+                        </article>
+                        <p class="chunk-details">{{ chunk.details }}</p>
+                    {% empty %}
+                        <article class="empty-card">
+                            <h3>No recordings yet</h3>
+                            <p>Upload a recording or start a new recording to create the first audio chunk.</p>
+                        </article>
+                    {% endfor %}
+                </div>
+            </details>
+
+            <details class="panel collapsible-panel span-3" data-panel-id="issue-references" open>
+                <summary class="panel-summary">
+                    <div>
+                        <p class="panel-label">Recognition</p>
+                        <h2>Detected issue references</h2>
+                    </div>
+                    <span class="collapse-indicator" aria-hidden="true"></span>
+                </summary>
+                <div class="panel-body reference-list">
+                    {% for issue in issue_references %}
+                        <article class="reference-card">
+                            <div>
+                                <h3>{{ issue.key }}</h3>
+                                <p>{{ issue.title }}</p>
+                            </div>
+                            <span class="confidence">{{ issue.confidence }}</span>
+                        </article>
+                    {% endfor %}
+                </div>
+            </details>
+
+            <details class="panel collapsible-panel span-5" data-panel-id="transcript" open>
+                <summary class="panel-summary">
+                    <div>
+                        <p class="panel-label">Transcript</p>
+                        <h2>Generated transcript</h2>
+                    </div>
+                    <span class="collapse-indicator" aria-hidden="true"></span>
+                </summary>
+                <div class="panel-body transcript">
+                    {% for line in transcript_excerpt %}
+                        <article class="transcript-line">
+                            <div class="transcript-meta">
+                                <span>{{ line.timestamp }}</span>
+                                <strong>{{ line.speaker }}</strong>
+                            </div>
+                            <p>{{ line.text }}</p>
+                        </article>
+                    {% empty %}
+                        <article class="empty-card">
+                            <h3>No transcript yet</h3>
+                            <p>Transcripts will appear here after a recording is uploaded and processed.</p>
+                        </article>
+                    {% endfor %}
+                </div>
+            </details>
+
+            <details class="panel collapsible-panel span-3" data-panel-id="backend-feedback" open>
+                <summary class="panel-summary">
+                    <div>
+                        <p class="panel-label">Errors and warnings</p>
+                        <h2>Backend feedback</h2>
+                    </div>
+                    <span class="collapse-indicator" aria-hidden="true"></span>
+                </summary>
+                <div class="panel-body error-list">
+                    {% for error in backend_errors %}
+                        <article class="error-card">
+                            <strong>Error</strong>
+                            <p>{{ error }}</p>
+                        </article>
+                    {% endfor %}
+                </div>
+            </details>
+
+            <details class="panel collapsible-panel span-8" data-panel-id="approval-workflow" open>
+                <summary class="panel-summary">
+                    <div>
+                        <p class="panel-label">Approval workflow</p>
+                        <h2>Proposed issue updates</h2>
+                    </div>
+                    <div class="filter-row" aria-label="Update status filters">
+                        {% for filter_name in status_filters %}
+                            <span class="filter-pill">{{ filter_name }}</span>
+                        {% endfor %}
+                    </div>
+                    <span class="collapse-indicator" aria-hidden="true"></span>
+                </summary>
+
+                <div class="panel-body proposal-list">
+                    {% for proposal in proposals %}
+                        <article class="proposal-card">
+                            <div class="proposal-header">
+                                <div>
+                                    <p class="issue-key">{{ proposal.issue_key }}</p>
+                                    <h3>{{ proposal.update_type }}</h3>
+                                </div>
+                                <div class="proposal-meta">
+                                    <span class="badge badge-{{ proposal.status|lower }}">{{ proposal.status }}</span>
+                                    <span class="confidence">{{ proposal.confidence }} confidence</span>
+                                </div>
+                            </div>
+
+                            <div class="proposal-body">
+                                <div class="value-column">
+                                    <p class="value-label">Current issue value</p>
+                                    <div class="value-box">{{ proposal.current_value }}</div>
+                                </div>
+                                <div class="value-column">
+                                    <p class="value-label">Proposed issue value</p>
+                                    <div class="value-box proposed">{{ proposal.proposed_value }}</div>
+                                </div>
+                            </div>
+
+                            <p class="rationale">{{ proposal.rationale }}</p>
+
+                            <div class="action-row">
+                                <button class="primary-button" type="button">Approve</button>
+                                <button class="ghost-button" type="button">Edit before approval</button>
+                                <button class="danger-button" type="button">Reject</button>
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+            </details>
+        </main>
+    </div>
+    <script src="{% static 'dashboard/recorder.js' %}"></script>
+    <script src="{% static 'dashboard/collapsible-panels.js' %}"></script>
+</body>
+</html>
