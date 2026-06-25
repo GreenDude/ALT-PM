@@ -1,6 +1,7 @@
 (function () {
     const configNode = document.getElementById("issue-reference-config");
     const sectionNode = document.getElementById("issue-reference-section");
+    const feedbackNode = document.getElementById("issue-filter-feedback");
 
     if (!configNode || !sectionNode) {
         return;
@@ -8,7 +9,26 @@
 
     const partialUrl = configNode.dataset.url;
 
+    const showFeedback = (message, tone) => {
+        if (!feedbackNode) {
+            return;
+        }
+
+        feedbackNode.textContent = message;
+        feedbackNode.dataset.tone = tone;
+        feedbackNode.hidden = false;
+    };
+
+    const hideFeedback = () => {
+        if (feedbackNode) {
+            feedbackNode.hidden = true;
+            feedbackNode.textContent = "";
+            delete feedbackNode.dataset.tone;
+        }
+    };
+
     const loadIssueReferences = async (issueState) => {
+        showFeedback("Refreshing issue references...", "info");
         const url = new URL(partialUrl, window.location.origin);
         if (issueState) {
             url.searchParams.set("issue_state", issueState);
@@ -26,6 +46,7 @@
 
         const payload = await response.json();
         sectionNode.innerHTML = payload.html;
+        hideFeedback();
 
         const pageUrl = new URL(window.location.href);
         if (issueState) {
@@ -45,7 +66,12 @@
         event.preventDefault();
         loadIssueReferences(filterButton.dataset.issueState || "").catch((error) => {
             console.error(error);
-            window.location.href = filterButton.getAttribute("href") || `${window.location.pathname}?issue_state=${encodeURIComponent(filterButton.value)}`;
+            showFeedback("Could not refresh issue references in place. Opening the filtered page instead...", "error");
+            window.setTimeout(() => {
+                window.location.href =
+                    filterButton.getAttribute("href") ||
+                    `${window.location.pathname}?issue_state=${encodeURIComponent(filterButton.value)}`;
+            }, 900);
         });
     });
 })();

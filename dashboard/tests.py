@@ -9,6 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from orgadapters.models import TrackerIssue
+from voiceadapters.models import Transcript
 
 
 def _successful_transcription():
@@ -26,7 +27,7 @@ class DashboardViewTests(TestCase):
         with TemporaryDirectory() as temp_dir:
             with (
                 patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
-                patch("dashboard.views.get_newest_successful_transcript", return_value=None),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
                 patch("dashboard.views.get_cached_issue_references", return_value=[]),
@@ -38,6 +39,7 @@ class DashboardViewTests(TestCase):
         self.assertContains(response, "Approve")
         self.assertContains(response, "Generated transcript")
         self.assertContains(response, "data-panel-id=\"input-queue\"")
+        self.assertContains(response, "id=\"issue-filter-feedback\"")
         self.assertContains(response, "No recordings yet")
         self.assertContains(response, "No transcript yet")
         self.assertContains(response, "No Linear issues cached")
@@ -60,7 +62,7 @@ class DashboardViewTests(TestCase):
         with TemporaryDirectory() as temp_dir:
             with (
                 patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
-                patch("dashboard.views.get_newest_successful_transcript", return_value=None),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
             ):
@@ -97,7 +99,7 @@ class DashboardViewTests(TestCase):
         with TemporaryDirectory() as temp_dir:
             with (
                 patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
-                patch("dashboard.views.get_newest_successful_transcript", return_value=None),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
             ):
@@ -239,7 +241,7 @@ class DashboardViewTests(TestCase):
             with (
                 patch("dashboard.views.TEMP_RECORDINGS_DIR", temp_path),
                 patch("dashboard.views.get_transcript_for_audio", return_value=None),
-                patch("dashboard.views.get_newest_successful_transcript", return_value=None),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
                 patch("dashboard.views.get_cached_issue_references", return_value=[]),
@@ -254,34 +256,66 @@ class DashboardViewTests(TestCase):
         self.assertNotContains(clear_response, "meeting.wav")
         self.assertTrue(file_still_exists)
 
-    def test_clear_generated_transcript_hides_transcript_for_session(self):
+    def test_clear_generated_transcript_deletes_transcripts_from_db(self):
+        with TemporaryDirectory() as temp_dir:
+            Transcript.objects.create(
+                audio_filename="meeting.wav",
+                audio_path=str(Path(temp_dir) / "meeting.wav"),
+                provider="test",
+                status="transcribed",
+                text="Transcript text",
+                error="",
+                transcript_path="",
+                metadata={},
+            )
+            with self.settings(ALT_PM_TRANSCRIPTS_DIR=Path(temp_dir) / "transcripts"):
+                with (
+                    patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                    patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                    patch("dashboard.views.refresh_issue_cache"),
+                    patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                ):
+                    initial_response = self.client.get(reverse("dashboard:home"))
+                    clear_response = self.client.post(reverse("dashboard:clear-generated-transcript"), follow=True)
+
+        self.assertContains(initial_response, "Transcript text")
+        self.assertEqual(clear_response.status_code, 200)
+        self.assertContains(clear_response, "Generated transcripts cleared: 1 stored item(s) deleted.")
+        self.assertContains(clear_response, "The generated transcript has been cleared for this session.")
+        self.assertNotContains(clear_response, "Transcript text")
+        self.assertEqual(Transcript.objects.count(), 0)
+
+    def test_transcript_cards_include_full_transcript_modal_payload(self):
         transcript = {
+            "audio_filename": "meeting.wav",
             "provider": "test",
-            "text": "Transcript text",
+            "text": "First transcript line\nSecond transcript line",
             "status": "transcribed",
+            "updated_at": "2026-06-25T10:00:00+00:00",
         }
 
         with TemporaryDirectory() as temp_dir:
             with (
                 patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
-                patch("dashboard.views.get_newest_successful_transcript", return_value=transcript),
+                patch("dashboard.views.get_successful_transcripts", return_value=[transcript]),
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
                 patch("dashboard.views.get_cached_issue_references", return_value=[]),
             ):
-                initial_response = self.client.get(reverse("dashboard:home"))
-                clear_response = self.client.post(reverse("dashboard:clear-generated-transcript"), follow=True)
+                response = self.client.get(reverse("dashboard:home"))
 
-        self.assertContains(initial_response, "Transcript text")
-        self.assertEqual(clear_response.status_code, 200)
-        self.assertContains(clear_response, "The generated transcript has been cleared for this session.")
-        self.assertNotContains(clear_response, "Transcript text")
+        self.assertContains(response, "meeting.wav")
+        self.assertContains(response, "First transcript line")
+        self.assertContains(response, "Second transcript line")
+        self.assertContains(response, "View full transcript")
+        self.assertContains(response, "id=\"transcript-modal\"")
+        self.assertContains(response, "dashboard/transcript-modal.js")
 
     def test_clear_proposed_updates_hides_proposals_for_session(self):
         with TemporaryDirectory() as temp_dir:
             with (
                 patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
-                patch("dashboard.views.get_newest_successful_transcript", return_value=None),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
                 patch("dashboard.views.get_cached_issue_references", return_value=[]),

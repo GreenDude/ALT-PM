@@ -15,8 +15,9 @@ from django.utils.dateparse import parse_datetime
 from orgadapters.services import get_cached_issue_references, refresh_issue_cache
 from voiceadapters.domain import TRANSCRIPTION_STATUS_FAILED, TRANSCRIPTION_STATUS_TRANSCRIBED
 from voiceadapters.services import (
+    clear_successful_transcripts,
     get_failed_transcripts,
-    get_newest_successful_transcript,
+    get_successful_transcripts,
     get_transcript_for_audio,
     transcribe_audio,
 )
@@ -135,27 +136,28 @@ def _format_transcript_details(transcript):
     return "Transcript is pending."
 
 
-def _transcript_excerpt(request):
+def _transcript_cards(request):
     if _generated_transcript_cleared(request):
         return []
 
-    transcript = get_newest_successful_transcript()
-    if not transcript:
-        return []
+    cards = []
+    for index, transcript in enumerate(get_successful_transcripts()):
+        text = transcript.get("text", "").strip()
+        if not text:
+            continue
 
-    text = transcript.get("text", "").strip()
-    if not text:
-        return []
-
-    return [
-        {
-            "speaker": transcript.get("provider", "Transcription"),
-            "timestamp": "00:00",
-            "text": line.strip(),
-        }
-        for line in text.splitlines()
-        if line.strip()
-    ]
+        preview_lines = [line.strip() for line in text.splitlines() if line.strip()]
+        cards.append(
+            {
+                "id": f"transcript-{index}",
+                "audio_filename": transcript.get("audio_filename", "Transcript"),
+                "provider": transcript.get("provider", "Transcription"),
+                "updated_at": transcript.get("updated_at", ""),
+                "preview": preview_lines[0] if preview_lines else text[:180],
+                "text": text,
+            }
+        )
+    return cards
 
 
 def _issue_state_options(issue_references):
@@ -302,7 +304,7 @@ def dashboard_home(request):
         "audio_chunks": audio_chunks,
         **issue_context,
         "proposals": _proposals(request),
-        "transcript_excerpt": _transcript_excerpt(request),
+        "transcript_cards": _transcript_cards(request),
         "backend_errors": _backend_errors(request, tracker_errors, transcript_errors),
         "backend_feedback_cleared": _backend_feedback_cleared(request),
         "audio_chunks_cleared": _audio_chunks_cleared(request),
@@ -349,8 +351,9 @@ def clear_generated_transcript(request):
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed."}, status=405)
 
+    deleted_count = clear_successful_transcripts()
     request.session["generated_transcript_cleared"] = True
-    messages.success(request, "Generated transcript cleared from this session view.")
+    messages.success(request, f"Generated transcripts cleared: {deleted_count} stored item(s) deleted.")
     return redirect(reverse("dashboard:home"))
 
 

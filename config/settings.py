@@ -126,7 +126,8 @@ STATIC_URL = 'static/'
 ALT_PM_RECORDING_FRAGMENT_SECONDS = 900
 
 ALT_PM_TRANSCRIPTION_PROVIDER = os.environ.get("ALT_PM_TRANSCRIPTION_PROVIDER", "command")
-ALT_PM_WHISPER_CLI_PATH = os.environ.get("ALT_PM_WHISPER_CLI_PATH") or shutil.which("whisper-cli") or "whisper-cli"
+LOCAL_WHISPER_CLI_PATH = shutil.which("whisper-cli") or ""
+ALT_PM_WHISPER_CLI_PATH = os.environ.get("ALT_PM_WHISPER_CLI_PATH") or LOCAL_WHISPER_CLI_PATH
 ALT_PM_WHISPER_MODEL_PATH = Path(os.environ.get("ALT_PM_WHISPER_MODEL_PATH", Path.home() / "whisper-models" / "ggml-base.en.bin"))
 _ALT_PM_DEFAULT_TRANSCRIPTION_COMMAND = [
     ALT_PM_WHISPER_CLI_PATH,
@@ -145,9 +146,10 @@ ALT_PM_TRANSCRIPTS_DIR = Path(tempfile.gettempdir()) / "alt-pm-transcripts"
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 
 ALT_PM_TRACKER_PROVIDER = os.environ.get("ALT_PM_TRACKER_PROVIDER", "linear")
-# For local development, paste your Linear API key here instead of exporting it.
+# For local development only, paste your Linear API key here instead of exporting it.
+# Leave it blank in shared environments; the Linear adapter fails clearly when no key is configured.
 LOCAL_LINEAR_API_KEY = ""
-LINEAR_API_KEY = os.environ.get("LINEAR_API_KEY") or LOCAL_LINEAR_API_KEY
+LINEAR_API_KEY = (os.environ.get("LINEAR_API_KEY") or LOCAL_LINEAR_API_KEY).strip()
 ALT_PM_LINEAR_ISSUE_PAGE_SIZE = int(os.environ.get("ALT_PM_LINEAR_ISSUE_PAGE_SIZE", "50"))
 ALT_PM_LINEAR_MAX_ISSUES = int(os.environ.get("ALT_PM_LINEAR_MAX_ISSUES", "250"))
 ALT_PM_LINEAR_REFRESH_ON_DASHBOARD_LOAD = os.environ.get("ALT_PM_LINEAR_REFRESH_ON_DASHBOARD_LOAD", "true").lower() == "true"

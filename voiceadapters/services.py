@@ -53,21 +53,28 @@ class TranscriptionService:
         return self._persist_sidecar(sidecar) if sidecar else None
 
     def get_newest_successful_transcript(self) -> dict | None:
-        transcript = (
-            Transcript.objects.filter(status=TRANSCRIPTION_STATUS_TRANSCRIBED)
+        return next(iter(self.get_successful_transcripts()), None)
+
+    def get_successful_transcripts(self) -> list[dict]:
+        transcripts = [
+            self._model_to_dict(transcript)
+            for transcript in Transcript.objects.filter(status=TRANSCRIPTION_STATUS_TRANSCRIBED)
             .exclude(text="")
             .order_by("-updated_at")
-            .first()
-        )
-        if transcript:
-            return self._model_to_dict(transcript)
+        ]
+        if transcripts:
+            return transcripts
 
         successful = [
             self._persist_sidecar(transcript)
             for transcript in self._iter_sidecars()
             if transcript.get("status") == TRANSCRIPTION_STATUS_TRANSCRIBED and transcript.get("text")
         ]
-        return max(successful, key=lambda item: item.get("updated_at", item.get("created_at", "")), default=None)
+        return sorted(
+            [transcript for transcript in successful if transcript],
+            key=lambda item: item.get("updated_at", item.get("created_at", "")),
+            reverse=True,
+        )
 
     def get_failed_transcripts(self) -> list[dict]:
         failed = [
@@ -82,6 +89,24 @@ class TranscriptionService:
             for transcript in self._iter_sidecars()
             if transcript.get("status") == TRANSCRIPTION_STATUS_FAILED and transcript.get("error")
         ]
+
+    def clear_successful_transcripts(self) -> int:
+        transcripts = list(Transcript.objects.filter(status=TRANSCRIPTION_STATUS_TRANSCRIBED))
+        sidecar_paths = [
+            Path(transcript.transcript_path)
+            for transcript in transcripts
+            if transcript.transcript_path
+        ]
+        deleted_count, _deleted_by_model = Transcript.objects.filter(status=TRANSCRIPTION_STATUS_TRANSCRIBED).delete()
+
+        for sidecar_path in sidecar_paths:
+            try:
+                sidecar_path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("Could not delete transcript sidecar %s: %s", sidecar_path, exc)
+
+        deleted_count += self._delete_successful_sidecars_without_db_record()
+        return deleted_count
 
     def _select_adapter(self):
         if self.provider in {"fastrtc_whisper_cpp", "command", "local"}:
@@ -137,6 +162,19 @@ class TranscriptionService:
         except (OSError, json.JSONDecodeError) as exc:
             logger.warning("Could not read transcript sidecar %s: %s", sidecar_path, exc)
             return None
+
+    def _delete_successful_sidecars_without_db_record(self) -> int:
+        deleted_count = 0
+        for sidecar_path in list(self.transcripts_dir.glob("*.transcript.json")):
+            transcript = self._read_sidecar(sidecar_path)
+            if not transcript or transcript.get("status") != TRANSCRIPTION_STATUS_TRANSCRIBED:
+                continue
+            try:
+                sidecar_path.unlink(missing_ok=True)
+                deleted_count += 1
+            except OSError as exc:
+                logger.warning("Could not delete transcript sidecar %s: %s", sidecar_path, exc)
+        return deleted_count
 
     def _hydrate_sidecar_text(self, transcript: dict) -> dict:
         if transcript.get("text"):
@@ -211,6 +249,14 @@ def get_transcript_for_audio(audio_path: Path) -> dict | None:
 
 def get_newest_successful_transcript() -> dict | None:
     return TranscriptionService().get_newest_successful_transcript()
+
+
+def get_successful_transcripts() -> list[dict]:
+    return TranscriptionService().get_successful_transcripts()
+
+
+def clear_successful_transcripts() -> int:
+    return TranscriptionService().clear_successful_transcripts()
 
 
 def get_failed_transcripts() -> list[dict]:

@@ -133,6 +133,7 @@
                     </form>
                     <span class="collapse-indicator" aria-hidden="true"></span>
                 </summary>
+                <div class="inline-feedback" id="issue-filter-feedback" role="status" aria-live="polite" hidden></div>
                 <div id="issue-reference-section">
                     {% include "dashboard/partials/issue_references.html" %}
                 </div>
@@ -151,13 +152,28 @@
                     <span class="collapse-indicator" aria-hidden="true"></span>
                 </summary>
                 <div class="panel-body transcript">
-                    {% for line in transcript_excerpt %}
+                    {% for transcript in transcript_cards %}
                         <article class="transcript-line">
-                            <div class="transcript-meta">
-                                <span>{{ line.timestamp }}</span>
-                                <strong>{{ line.speaker }}</strong>
+                            <div class="transcript-card-header">
+                                <div>
+                                    <h3>{{ transcript.audio_filename }}</h3>
+                                    <div class="transcript-meta">
+                                        <span>{{ transcript.provider }}</span>
+                                        {% if transcript.updated_at %}
+                                            <span>{{ transcript.updated_at }}</span>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                                <button
+                                    class="ghost-button transcript-view-button"
+                                    type="button"
+                                    data-transcript-id="{{ transcript.id }}"
+                                >
+                                    View full transcript
+                                </button>
                             </div>
-                            <p>{{ line.text }}</p>
+                            <p>{{ transcript.preview }}</p>
+                            {{ transcript|json_script:transcript.id }}
                         </article>
                     {% empty %}
                         <article class="empty-card">
@@ -256,8 +272,27 @@
             </details>
         </main>
     </div>
+    <div class="modal-backdrop" id="transcript-modal" hidden>
+        <section
+            class="transcript-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="transcript-modal-title"
+        >
+            <div class="transcript-modal-header">
+                <div>
+                    <p class="panel-label">Full transcript</p>
+                    <h2 id="transcript-modal-title">Transcript</h2>
+                    <p class="transcript-modal-meta" id="transcript-modal-meta"></p>
+                </div>
+                <button class="ghost-button" id="transcript-modal-close" type="button">Close</button>
+            </div>
+            <pre class="transcript-modal-body" id="transcript-modal-body"></pre>
+        </section>
+    </div>
     <script src="{% static 'dashboard/recorder.js' %}"></script>
     <script src="{% static 'dashboard/collapsible-panels.js' %}"></script>
     <script src="{% static 'dashboard/issue-filters.js' %}"></script>
+    <script src="{% static 'dashboard/transcript-modal.js' %}"></script>
 </body>
 </html>

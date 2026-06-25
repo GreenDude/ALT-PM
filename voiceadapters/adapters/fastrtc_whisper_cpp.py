@@ -25,6 +25,15 @@ class FastRtcWhisperCppTranscriptionAdapter:
 
     def transcribe(self, request: TranscriptionRequest) -> TranscriptionResult:
         command = self._format_command(request.audio_path)
+        if not command or not command[0]:
+            return self._failed(
+                request,
+                "ALT_PM_WHISPER_CLI_PATH is not configured. Install whisper.cpp or set ALT_PM_WHISPER_CLI_PATH.",
+            )
+        model_error = self._validate_configured_model_path(command)
+        if model_error:
+            return self._failed(request, model_error)
+
         try:
             completed = subprocess.run(
                 command,
@@ -59,6 +68,12 @@ class FastRtcWhisperCppTranscriptionAdapter:
             return shlex.split(self.command.format(audio_path=str(audio_path)))
 
         return [part.format(audio_path=str(audio_path)) for part in self.command]
+
+    def _validate_configured_model_path(self, command: list[str]) -> str:
+        model_path = Path(settings.ALT_PM_WHISPER_MODEL_PATH)
+        if str(model_path) in command and not model_path.exists():
+            return f"ALT_PM_WHISPER_MODEL_PATH does not exist: {model_path}"
+        return ""
 
     def _read_generated_txt(self, audio_path: Path) -> str:
         candidates = [

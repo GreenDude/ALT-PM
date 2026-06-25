@@ -28,17 +28,24 @@ curl -L -o ~/whisper-models/ggml-base.en.bin \
 
 ### 3. Configure ALT PM
 
-The default local settings already use:
+The default local configuration lives in `config/settings.py`. Django reads shell environment variables first, then falls back to the local settings values:
 
 ```text
 ALT_PM_TRANSCRIPTION_PROVIDER = "command"
-ALT_PM_WHISPER_CLI_PATH = which whisper-cli
+ALT_PM_WHISPER_CLI_PATH = shutil.which("whisper-cli")
 ALT_PM_WHISPER_MODEL_PATH = ~/whisper-models/ggml-base.en.bin
 ```
 
-If your binary or model lives somewhere else, update those values in `config/settings.py`.
+Use shell variables for shared, CI, staging, or production environments:
 
-To pull Linear issue references, paste your API key into `LOCAL_LINEAR_API_KEY` in `config/settings.py`.
+```bash
+export ALT_PM_WHISPER_CLI_PATH=/opt/homebrew/bin/whisper-cli
+export ALT_PM_WHISPER_MODEL_PATH=$HOME/whisper-models/ggml-base.en.bin
+```
+
+For local-only development, you can instead edit the matching values in `config/settings.py`. If `whisper-cli` is not on your `PATH`, `ALT_PM_WHISPER_CLI_PATH` must point to the executable. If the model is somewhere else, `ALT_PM_WHISPER_MODEL_PATH` must point to the `.bin` model file. Missing or invalid paths will show as transcript failures in the dashboard instead of preventing Django from starting.
+
+To pull Linear issue references, prefer `LINEAR_API_KEY` in your shell for shared or deployed environments. For local development only, you can paste your API key into `LOCAL_LINEAR_API_KEY` in `config/settings.py`. If no key is configured, the dashboard still loads and shows a clear Linear refresh error.
 
 ### 4. Prepare and run Django
 
