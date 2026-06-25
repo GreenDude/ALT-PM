@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 
 import os
 import shlex
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -41,6 +42,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'dashboard',
+    'orgadapters',
     'voiceadapters',
 ]
 
@@ -124,10 +126,13 @@ STATIC_URL = 'static/'
 ALT_PM_RECORDING_FRAGMENT_SECONDS = 900
 
 ALT_PM_TRANSCRIPTION_PROVIDER = os.environ.get("ALT_PM_TRANSCRIPTION_PROVIDER", "command")
+LOCAL_WHISPER_CLI_PATH = shutil.which("whisper-cli") or ""
+ALT_PM_WHISPER_CLI_PATH = os.environ.get("ALT_PM_WHISPER_CLI_PATH") or LOCAL_WHISPER_CLI_PATH
+ALT_PM_WHISPER_MODEL_PATH = Path(os.environ.get("ALT_PM_WHISPER_MODEL_PATH", Path.home() / "whisper-models" / "ggml-base.en.bin"))
 _ALT_PM_DEFAULT_TRANSCRIPTION_COMMAND = [
-    "/path/to/whisper.cpp/build/bin/whisper-cli",
+    ALT_PM_WHISPER_CLI_PATH,
     "-m",
-    "/path/to/models/ggml-base.en.bin",
+    str(ALT_PM_WHISPER_MODEL_PATH),
     "-f",
     "{audio_path}",
     "-otxt",
@@ -139,5 +144,15 @@ ALT_PM_TRANSCRIPTION_TIMEOUT_SECONDS = 300
 ALT_PM_OPENAI_TRANSCRIPTION_MODEL = os.environ.get("ALT_PM_OPENAI_TRANSCRIPTION_MODEL", "gpt-4o-transcribe")
 ALT_PM_TRANSCRIPTS_DIR = Path(tempfile.gettempdir()) / "alt-pm-transcripts"
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+
+ALT_PM_TRACKER_PROVIDER = os.environ.get("ALT_PM_TRACKER_PROVIDER", "linear")
+# For local development only, paste your Linear API key here instead of exporting it.
+# Leave it blank in shared environments; the Linear adapter fails clearly when no key is configured.
+LOCAL_LINEAR_API_KEY = ""
+LINEAR_API_KEY = (os.environ.get("LINEAR_API_KEY") or LOCAL_LINEAR_API_KEY).strip()
+ALT_PM_LINEAR_ISSUE_PAGE_SIZE = int(os.environ.get("ALT_PM_LINEAR_ISSUE_PAGE_SIZE", "50"))
+ALT_PM_LINEAR_MAX_ISSUES = int(os.environ.get("ALT_PM_LINEAR_MAX_ISSUES", "250"))
+ALT_PM_LINEAR_REFRESH_ON_DASHBOARD_LOAD = os.environ.get("ALT_PM_LINEAR_REFRESH_ON_DASHBOARD_LOAD", "true").lower() == "true"
+ALT_PM_LINEAR_REFRESH_AFTER_TRANSCRIPT = os.environ.get("ALT_PM_LINEAR_REFRESH_AFTER_TRANSCRIPT", "true").lower() == "true"
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'

@@ -1,0 +1,141 @@
+import json
+from unittest.mock import Mock, patch
+
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from orgadapters.adapters.linear import LinearIssueTrackerAdapter
+from orgadapters.domain import IssueReference
+from orgadapters.models import TrackerIssue
+from orgadapters.services import IssueTrackerService
+
+
+def _linear_payload(nodes, has_next_page=False, end_cursor=None):
+    return {
+        "data": {
+            "issues": {
+                "nodes": nodes,
+                "pageInfo": {
+                    "hasNextPage": has_next_page,
+                    "endCursor": end_cursor,
+                },
+            }
+        }
+    }
+
+
+def _linear_node(identifier="ALT-101", external_id="issue-id"):
+    return {
+        "id": external_id,
+        "identifier": identifier,
+        "title": "Linear adapter MVP",
+        "url": f"https://linear.app/acme/issue/{identifier.lower()}/linear-adapter-mvp",
+        "updatedAt": "2026-06-25T10:00:00.000Z",
+        "state": {"name": "In Progress"},
+        "team": {"key": "ALT"},
+    }
+
+
+class LinearIssueTrackerAdapterTests(TestCase):
+    def test_sends_graphql_request_with_api_key_and_maps_issues(self):
+        adapter = LinearIssueTrackerAdapter(api_key="lin_api_key", page_size=50, max_issues=50)
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=None)
+        response.read.return_value = json.dumps(_linear_payload([_linear_node()])).encode("utf-8")
+
+        with patch("orgadapters.adapters.linear.urlopen", return_value=response) as urlopen:
+            issues = adapter.list_issues()
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.headers["Authorization"], "lin_api_key")
+        self.assertEqual(issues[0].identifier, "ALT-101")
+        self.assertEqual(issues[0].state, "In Progress")
+        self.assertEqual(issues[0].team_key, "ALT")
+        self.assertTrue(issues[0].url.startswith("https://linear.app/"))
+
+    def test_paginates_and_respects_max_issues(self):
+        adapter = LinearIssueTrackerAdapter(api_key="lin_api_key", page_size=1, max_issues=2)
+        payloads = [
+            _linear_payload([_linear_node("ALT-101", "id-1")], has_next_page=True, end_cursor="cursor-1"),
+            _linear_payload([_linear_node("ALT-102", "id-2")], has_next_page=True, end_cursor="cursor-2"),
+        ]
+
+        def fake_execute(_payload):
+            return payloads.pop(0)
+
+        with patch.object(adapter, "_execute_graphql", side_effect=fake_execute):
+            issues = adapter.list_issues()
+
+        self.assertEqual([issue.identifier for issue in issues], ["ALT-101", "ALT-102"])
+
+    def test_missing_api_key_fails_cleanly(self):
+        adapter = LinearIssueTrackerAdapter(api_key="")
+
+        with self.assertRaisesMessage(ValueError, "LINEAR_API_KEY"):
+            adapter.list_issues()
+
+
+class IssueTrackerServiceTests(TestCase):
+    @override_settings(ALT_PM_TRACKER_PROVIDER="linear")
+    def test_provider_selection_defaults_to_linear(self):
+        service = IssueTrackerService()
+
+        self.assertIsInstance(service._select_adapter(), LinearIssueTrackerAdapter)
+
+    def test_refresh_upserts_cached_issues(self):
+        service = IssueTrackerService(provider="linear")
+        reference = IssueReference(
+            provider="linear",
+            external_id="id-1",
+            identifier="ALT-101",
+            title="Original",
+            url="https://linear.app/acme/issue/alt-101/original",
+            state="Todo",
+            team_key="ALT",
+            raw_payload={"id": "id-1"},
+        )
+        updated = IssueReference(
+            provider="linear",
+            external_id="id-1",
+            identifier="ALT-101",
+            title="Updated",
+            url="https://linear.app/acme/issue/alt-101/updated",
+            state="Done",
+            team_key="ALT",
+            raw_payload={"id": "id-1"},
+        )
+
+        with patch.object(service, "_select_adapter") as select_adapter:
+            adapter = Mock()
+            adapter.list_issues.return_value = [reference]
+            select_adapter.return_value = adapter
+            first = service.refresh_issue_cache()
+            adapter.list_issues.return_value = [updated]
+            second = service.refresh_issue_cache()
+
+        self.assertTrue(first.succeeded)
+        self.assertTrue(second.succeeded)
+        self.assertEqual(TrackerIssue.objects.count(), 1)
+        self.assertEqual(TrackerIssue.objects.get().title, "Updated")
+
+    def test_cached_records_are_returned_when_refresh_fails(self):
+        TrackerIssue.objects.create(
+            provider="linear",
+            external_id="id-1",
+            identifier="ALT-101",
+            title="Cached",
+            url="https://linear.app/acme/issue/alt-101/cached",
+            state="Todo",
+            team_key="ALT",
+            raw_payload={},
+            last_synced_at=timezone.now(),
+        )
+        service = IssueTrackerService(provider="linear")
+
+        with patch.object(service, "_select_adapter", side_effect=ValueError("boom")):
+            result = service.refresh_issue_cache()
+
+        cached = service.get_cached_issue_references()
+        self.assertFalse(result.succeeded)
+        self.assertEqual(cached[0].identifier, "ALT-101")

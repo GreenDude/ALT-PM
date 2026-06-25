@@ -47,6 +47,26 @@ class FastRtcWhisperCppTranscriptionAdapterTests(TestCase):
         self.assertEqual(result.status, TRANSCRIPTION_STATUS_FAILED)
         self.assertIn("not found", result.error)
 
+    def test_empty_command_returns_configuration_error(self):
+        request = TranscriptionRequest(audio_path=Path("/tmp/audio.wav"), source_filename="audio.wav")
+        adapter = FastRtcWhisperCppTranscriptionAdapter(command=["", "{audio_path}"])
+
+        result = adapter.transcribe(request)
+
+        self.assertEqual(result.status, TRANSCRIPTION_STATUS_FAILED)
+        self.assertIn("ALT_PM_WHISPER_CLI_PATH", result.error)
+
+    def test_missing_configured_model_path_returns_configuration_error(self):
+        request = TranscriptionRequest(audio_path=Path("/tmp/audio.wav"), source_filename="audio.wav")
+        missing_model = Path("/tmp/missing-whisper-model.bin")
+        adapter = FastRtcWhisperCppTranscriptionAdapter(command=["fastrtc-whisper-cpp", "-m", str(missing_model), "{audio_path}"])
+
+        with override_settings(ALT_PM_WHISPER_MODEL_PATH=missing_model):
+            result = adapter.transcribe(request)
+
+        self.assertEqual(result.status, TRANSCRIPTION_STATUS_FAILED)
+        self.assertIn("ALT_PM_WHISPER_MODEL_PATH does not exist", result.error)
+
     def test_timeout_returns_failed_result(self):
         request = TranscriptionRequest(audio_path=Path("/tmp/audio.wav"), source_filename="audio.wav")
         adapter = FastRtcWhisperCppTranscriptionAdapter(command=["fastrtc-whisper-cpp", "{audio_path}"], timeout_seconds=1)
@@ -206,3 +226,37 @@ class TranscriptionServiceTests(TestCase):
 
         self.assertEqual(sidecar["text"], "hydrated transcript")
         self.assertEqual(sidecar["metadata"]["text_source"], str(audio_path.with_name("audio.wav.txt")))
+
+    def test_clear_successful_transcripts_deletes_db_records_and_sidecars(self):
+        with TemporaryDirectory() as temp_dir:
+            sidecar_path = Path(temp_dir) / "audio.wav.transcript.json"
+            sidecar_path.write_text("{}", encoding="utf-8")
+            Transcript.objects.create(
+                audio_filename="audio.wav",
+                audio_path=str(Path(temp_dir) / "audio.wav"),
+                provider="test",
+                status=TRANSCRIPTION_STATUS_TRANSCRIBED,
+                text="saved transcript",
+                error="",
+                transcript_path=str(sidecar_path),
+                metadata={},
+            )
+            Transcript.objects.create(
+                audio_filename="failed.wav",
+                audio_path=str(Path(temp_dir) / "failed.wav"),
+                provider="test",
+                status=TRANSCRIPTION_STATUS_FAILED,
+                text="",
+                error="bad audio",
+                transcript_path="",
+                metadata={},
+            )
+            service = TranscriptionService(transcripts_dir=Path(temp_dir))
+
+            deleted_count = service.clear_successful_transcripts()
+            sidecar_deleted = not sidecar_path.exists()
+
+        self.assertEqual(deleted_count, 1)
+        self.assertFalse(Transcript.objects.filter(status=TRANSCRIPTION_STATUS_TRANSCRIBED).exists())
+        self.assertTrue(Transcript.objects.filter(status=TRANSCRIPTION_STATUS_FAILED).exists())
+        self.assertTrue(sidecar_deleted)

@@ -159,6 +159,22 @@ h3 {
     background: rgba(255, 79, 216, 0.08);
 }
 
+.inline-feedback {
+    margin-top: 18px;
+    padding: 12px 16px;
+    border: 1px solid rgba(125, 249, 255, 0.25);
+    border-radius: 16px;
+    background: rgba(125, 249, 255, 0.08);
+    color: var(--text);
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.8rem;
+}
+
+.inline-feedback[data-tone="error"] {
+    border-color: rgba(255, 79, 216, 0.3);
+    background: rgba(255, 79, 216, 0.08);
+}
+
 .stats-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     margin-bottom: 24px;
@@ -252,6 +268,25 @@ h3 {
 
 .panel-body {
     margin-top: 18px;
+    max-height: 80vh;
+    overflow-y: auto;
+    padding-right: 6px;
+    scrollbar-color: rgba(125, 249, 255, 0.5) rgba(125, 249, 255, 0.08);
+    scrollbar-width: thin;
+}
+
+.panel-body::-webkit-scrollbar {
+    width: 8px;
+}
+
+.panel-body::-webkit-scrollbar-track {
+    background: rgba(125, 249, 255, 0.08);
+    border-radius: 999px;
+}
+
+.panel-body::-webkit-scrollbar-thumb {
+    background: rgba(125, 249, 255, 0.5);
+    border-radius: 999px;
 }
 
 .panel-head,
@@ -282,6 +317,13 @@ h3 {
 .transcript {
     display: grid;
     gap: 14px;
+}
+
+.status-filter-row {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 18px;
 }
 
 .recording-meta {
@@ -358,11 +400,37 @@ h3 {
 
 .chunk-meta,
 .proposal-meta,
-.transcript-meta {
+.transcript-meta,
+.reference-meta {
     display: flex;
     gap: 10px;
     align-items: center;
     flex-wrap: wrap;
+}
+
+.transcript-card-header,
+.transcript-modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+}
+
+.transcript-card-header {
+    margin-bottom: 14px;
+}
+
+.transcript-view-button {
+    flex: 0 0 auto;
+}
+
+.issue-link {
+    color: var(--teal);
+    text-decoration: none;
+}
+
+.issue-link:hover {
+    text-decoration: underline;
 }
 
 .proposal-card {
@@ -405,6 +473,22 @@ button {
     display: inline-flex;
     align-items: center;
     padding: 7px 12px;
+}
+
+.filter-pill {
+    border: 1px solid rgba(125, 249, 255, 0.25);
+    color: var(--teal);
+    text-decoration: none;
+    cursor: pointer;
+    justify-content: center;
+    padding: 11px 16px;
+    transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.filter-pill.is-active {
+    border-color: rgba(125, 249, 255, 0.25);
+    color: var(--teal);
+    background: rgba(125, 249, 255, 0.14);
 }
 
 .badge-neutral,
@@ -469,6 +553,11 @@ button:hover {
     background: rgba(125, 249, 255, 0.14);
 }
 
+.filter-pill:hover {
+    transform: translateY(-1px);
+    background: rgba(125, 249, 255, 0.14);
+}
+
 .primary-button {
     background: var(--accent);
     color: #0b1020;
@@ -490,6 +579,64 @@ button:hover {
 .error-card {
     border-color: rgba(255, 79, 216, 0.18);
     background: rgba(255, 79, 216, 0.06);
+}
+
+body.modal-open {
+    overflow: hidden;
+}
+
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background:
+        radial-gradient(circle at 18% 12%, rgba(255, 79, 216, 0.2), transparent 30%),
+        radial-gradient(circle at 82% 18%, rgba(125, 249, 255, 0.18), transparent 28%),
+        rgba(5, 8, 22, 0.82);
+    backdrop-filter: blur(10px);
+}
+
+.modal-backdrop[hidden] {
+    display: none;
+}
+
+.transcript-modal {
+    width: min(920px, 100%);
+    max-height: 80vh;
+    overflow: hidden;
+    border: 1px solid rgba(125, 249, 255, 0.22);
+    border-radius: 28px;
+    background: linear-gradient(180deg, rgba(17, 24, 39, 0.98), rgba(11, 16, 32, 0.98));
+    box-shadow: 0 30px 90px rgba(2, 6, 23, 0.72), 0 0 34px rgba(125, 249, 255, 0.08);
+}
+
+.transcript-modal-header {
+    padding: 22px 24px;
+    border-bottom: 1px solid var(--line);
+}
+
+.transcript-modal-meta {
+    margin: 8px 0 0;
+    color: var(--muted);
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.8rem;
+}
+
+.transcript-modal-body {
+    max-height: calc(80vh - 130px);
+    margin: 0;
+    padding: 24px;
+    overflow: auto;
+    white-space: pre-wrap;
+    color: var(--muted);
+    font-family: "Space Grotesk", sans-serif;
+    font-size: 1rem;
+    line-height: 1.7;
+    scrollbar-color: rgba(125, 249, 255, 0.5) rgba(125, 249, 255, 0.08);
+    scrollbar-width: thin;
 }
 
 @media (max-width: 1100px) {
@@ -524,12 +671,15 @@ button:hover {
     .chunk-card,
     .reference-card,
     .transcript-line,
+    .transcript-card-header,
+    .transcript-modal-header,
     .input-actions {
         flex-direction: column;
     }
 
     .upload-button,
-    .action-row button {
+    .action-row button,
+    .transcript-view-button {
         width: 100%;
     }
 
