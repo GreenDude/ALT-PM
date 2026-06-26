@@ -153,10 +153,8 @@ ALT_PM_LM_STUDIO_MODEL = os.environ.get("ALT_PM_LM_STUDIO_MODEL", "google/gemma-
 ALT_PM_ANALYSIS_TIMEOUT_SECONDS = int(os.environ.get("ALT_PM_ANALYSIS_TIMEOUT_SECONDS", "300"))
 
 ALT_PM_TRACKER_PROVIDER = os.environ.get("ALT_PM_TRACKER_PROVIDER", "linear")
-# For local development only, paste your Linear API key here instead of exporting it.
-# Leave it blank in shared environments; the Linear adapter fails clearly when no key is configured.
-LOCAL_LINEAR_API_KEY = ""
-LINEAR_API_KEY = (os.environ.get("LINEAR_API_KEY") or LOCAL_LINEAR_API_KEY).strip()
+# Paste your Linear API key here for local development, or override it with the LINEAR_API_KEY environment variable.
+LINEAR_API_KEY = (os.environ.get("LINEAR_API_KEY") or "").strip()
 ALT_PM_LINEAR_ISSUE_PAGE_SIZE = int(os.environ.get("ALT_PM_LINEAR_ISSUE_PAGE_SIZE", "50"))
 ALT_PM_LINEAR_MAX_ISSUES = int(os.environ.get("ALT_PM_LINEAR_MAX_ISSUES", "250"))
 ALT_PM_LINEAR_REFRESH_ON_DASHBOARD_LOAD = os.environ.get("ALT_PM_LINEAR_REFRESH_ON_DASHBOARD_LOAD", "true").lower() == "true"

@@ -153,6 +153,26 @@ def _backend_errors(request, tracker_errors, transcript_errors, analysis_errors)
     ] + tracker_errors + transcript_errors + analysis_errors
 
 
+def _format_analysis_error(run):
+    provider = run.get("provider") or "analysis provider"
+    model = run.get("model") or "configured model"
+    error = run.get("error") or "Unknown error"
+    validation_error_markers = (
+        "LLM response",
+        "Proposed update validation failed",
+        "Each proposed update must be an object",
+    )
+
+    if any(marker in error for marker in validation_error_markers):
+        return (
+            f"Transcript analysis failed with {provider} {model}: "
+            "The LLM returned a response ALT-PM could not convert into proposed updates. "
+            "Check backend logs for the validation details."
+        )
+
+    return f"Transcript analysis failed with {provider} {model}: {error}"
+
+
 def _build_recording_filename(started_at, suffix):
     return f"ALTPM-{started_at.strftime('%Y-%m-%d-%H-%M')}{suffix}"
 
@@ -258,7 +278,7 @@ def dashboard_home(request):
                 messages.success(request, f"Transcript generated with {transcription.provider}.")
                 if settings.ALT_PM_LINEAR_REFRESH_AFTER_TRANSCRIPT:
                     sync_result = refresh_issue_cache()
-                    if not sync_result.succeeded:
+                    if not sync_result.succeeded and not getattr(sync_result, "skipped", False):
                         messages.error(request, f"Linear refresh failed: {sync_result.error}")
                 request.session["proposed_updates_cleared"] = False
                 analysis_run = _run_analysis_if_ready()
@@ -274,7 +294,7 @@ def dashboard_home(request):
     tracker_errors = []
     if settings.ALT_PM_LINEAR_REFRESH_ON_DASHBOARD_LOAD:
         sync_result = refresh_issue_cache()
-        if not sync_result.succeeded:
+        if not sync_result.succeeded and not getattr(sync_result, "skipped", False):
             tracker_errors.append(f"Linear refresh failed: {sync_result.error}")
     selected_issue_state = request.GET.get("issue_state", "")
     issue_context = _issue_reference_context(selected_issue_state)
@@ -285,10 +305,7 @@ def dashboard_home(request):
     readiness_analysis = _run_analysis_if_ready()
     if readiness_analysis["status"] == "completed":
         request.session["proposed_updates_cleared"] = False
-    analysis_errors = [
-        f"Transcript analysis failed with {run.get('provider')} {run.get('model')}: {run.get('error')}"
-        for run in get_failed_analysis_runs()
-    ]
+    analysis_errors = [_format_analysis_error(run) for run in get_failed_analysis_runs()]
     proposals = _proposals(request)
     context = {
         "page_title": "ALT PM Dashboard",
@@ -372,6 +389,8 @@ def refresh_linear_issues(request):
     sync_result = refresh_issue_cache()
     if sync_result.succeeded:
         messages.success(request, f"Linear refreshed: {sync_result.synced_count} issues synced.")
+    elif getattr(sync_result, "skipped", False):
+        messages.success(request, "Linear refresh skipped because LINEAR_API_KEY is not configured.")
     else:
         messages.error(request, f"Linear refresh failed: {sync_result.error}")
     return redirect(reverse("dashboard:home"))

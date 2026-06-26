@@ -4,7 +4,14 @@ from django.conf import settings
 from django.utils import timezone
 
 from .adapters.linear import LinearIssueTrackerAdapter
-from .domain import IssueReference, IssueTrackerSyncResult, TRACKER_PROVIDER_LINEAR
+from .domain import (
+    ISSUE_TRACKER_STATUS_FAILED,
+    ISSUE_TRACKER_STATUS_SKIPPED,
+    ISSUE_TRACKER_STATUS_SUCCESS,
+    IssueReference,
+    IssueTrackerSyncResult,
+    TRACKER_PROVIDER_LINEAR,
+)
 from .models import TrackerIssue
 
 
@@ -16,6 +23,13 @@ class IssueTrackerService:
         self.provider = provider or settings.ALT_PM_TRACKER_PROVIDER
 
     def refresh_issue_cache(self) -> IssueTrackerSyncResult:
+        if self.provider == TRACKER_PROVIDER_LINEAR and not settings.LINEAR_API_KEY:
+            return IssueTrackerSyncResult(
+                provider=self.provider,
+                status=ISSUE_TRACKER_STATUS_SKIPPED,
+                error="LINEAR_API_KEY is not configured; skipping Linear refresh.",
+            )
+
         try:
             adapter = self._select_adapter()
             references = adapter.list_issues()
@@ -34,10 +48,10 @@ class IssueTrackerService:
                         "last_synced_at": now,
                     },
                 )
-            return IssueTrackerSyncResult(provider=self.provider, status="success", synced_count=len(references))
+            return IssueTrackerSyncResult(provider=self.provider, status=ISSUE_TRACKER_STATUS_SUCCESS, synced_count=len(references))
         except Exception as exc:
             logger.warning("Issue tracker refresh failed for %s: %s", self.provider, exc)
-            return IssueTrackerSyncResult(provider=self.provider, status="failed", error=str(exc))
+            return IssueTrackerSyncResult(provider=self.provider, status=ISSUE_TRACKER_STATUS_FAILED, error=str(exc))
 
     def get_cached_issue_references(self) -> list[IssueReference]:
         return [

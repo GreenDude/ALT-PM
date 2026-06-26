@@ -85,6 +85,7 @@ class IssueTrackerServiceTests(TestCase):
 
         self.assertIsInstance(service._select_adapter(), LinearIssueTrackerAdapter)
 
+    @override_settings(LINEAR_API_KEY="lin_api_key")
     def test_refresh_upserts_cached_issues(self):
         service = IssueTrackerService(provider="linear")
         reference = IssueReference(
@@ -121,6 +122,18 @@ class IssueTrackerServiceTests(TestCase):
         self.assertEqual(TrackerIssue.objects.count(), 1)
         self.assertEqual(TrackerIssue.objects.get().title, "Updated")
 
+    @override_settings(LINEAR_API_KEY="")
+    def test_refresh_skips_without_api_key_and_does_not_select_adapter(self):
+        service = IssueTrackerService(provider="linear")
+
+        with patch.object(service, "_select_adapter") as select_adapter:
+            result = service.refresh_issue_cache()
+
+        self.assertTrue(result.skipped)
+        self.assertEqual(result.synced_count, 0)
+        select_adapter.assert_not_called()
+
+    @override_settings(LINEAR_API_KEY="lin_api_key")
     def test_cached_records_are_returned_when_refresh_fails(self):
         TrackerIssue.objects.create(
             provider="linear",

@@ -1,10 +1,12 @@
 import json
 import logging
-from typing import Any
+from collections.abc import Mapping
+from typing import TypeAlias, TypeVar
 
 from django.conf import settings
 from openai import OpenAI
 from openai.types.chat import (
+    ChatCompletion,
     ChatCompletionMessageParam,
     ChatCompletionSystemMessageParam,
     ChatCompletionUserMessageParam,
@@ -25,10 +27,77 @@ REQUIRED_PROPOSAL_FIELDS = [
     "proposed_value",
     "rationale",
 ]
+RAW_RESPONSE_LOG_PREVIEW_CHARS = 500
+CompletionPayload: TypeAlias = ChatCompletion | Mapping[str, object]
+ConfigValue = TypeVar("ConfigValue")
+
+
+class _UnsetConfig:
+    pass
+
+
+_UNSET_CONFIG = _UnsetConfig()
 
 
 class LLMResponseValidationError(ValueError):
     """Raised when the LLM response cannot be parsed into ALT-PM proposals."""
+
+    def __init__(self, message: str, field_errors: list[str] | None = None):
+        super().__init__(message)
+        self.field_errors = field_errors or []
+
+
+def _raise_validation_error(message: str, field_errors: list[str] | None = None) -> None:
+    logger.warning("LM Studio response validation failed: %s", message)
+    raise LLMResponseValidationError(message, field_errors=field_errors)
+
+
+def _raw_response_preview(raw_response: str) -> str:
+    normalized = " ".join(raw_response.split())
+    if len(normalized) <= RAW_RESPONSE_LOG_PREVIEW_CHARS:
+        return normalized
+    return f"{normalized[:RAW_RESPONSE_LOG_PREVIEW_CHARS]}..."
+
+
+def _log_raw_response_preview(raw_response: str) -> None:
+    logger.debug("LM Studio raw response preview: %s", _raw_response_preview(raw_response))
+
+
+def _resolve_config_value(override: ConfigValue | _UnsetConfig, fallback: ConfigValue) -> ConfigValue:
+    if isinstance(override, _UnsetConfig):
+        return fallback
+    return override
+
+
+def _extract_content_from_mapping(completion: Mapping[str, object]) -> str:
+    choices = completion.get("choices", [])
+    if not isinstance(choices, list) or not choices:
+        _raise_validation_error("LLM response did not include any choices.")
+
+    first_choice = choices[0]
+    if not isinstance(first_choice, Mapping):
+        _raise_validation_error("LLM response choice did not include text content.")
+
+    message = first_choice.get("message") or {}
+    if not isinstance(message, Mapping):
+        _raise_validation_error("LLM response choice did not include text content.")
+
+    content = message.get("content")
+    if not isinstance(content, str) or not content.strip():
+        _raise_validation_error("LLM response choice did not include text content.")
+    return content.strip()
+
+
+def _extract_content_from_sdk_object(completion: ChatCompletion) -> str:
+    choices = getattr(completion, "choices", [])
+    if not choices:
+        _raise_validation_error("LLM response did not include any choices.")
+
+    message = getattr(choices[0], "message", None)
+    content = getattr(message, "content", None)
+    if not isinstance(content, str) or not content.strip():
+        _raise_validation_error("LLM response choice did not include text content.")
+    return content.strip()
 
 
 class LmStudioAnalysisAdapter:
@@ -37,17 +106,18 @@ class LmStudioAnalysisAdapter:
     def __init__(
         self,
         client=None,
-        base_url: str | None = None,
-        api_key: str | None = None,
-        model: str | None = None,
-        timeout_seconds: int | None = None,
+        base_url: str | None | _UnsetConfig = _UNSET_CONFIG,
+        api_key: str | None | _UnsetConfig = _UNSET_CONFIG,
+        model: str | None | _UnsetConfig = _UNSET_CONFIG,
+        timeout_seconds: int | None | _UnsetConfig = _UNSET_CONFIG,
     ):
         self.client = client
-        # Constructor arguments intentionally take precedence over Django settings.
-        self.base_url = settings.ALT_PM_LM_STUDIO_BASE_URL if base_url is None else base_url
-        self.api_key = settings.ALT_PM_LM_STUDIO_API_KEY if api_key is None else api_key
-        self.model = settings.ALT_PM_LM_STUDIO_MODEL if model is None else model
-        self.timeout_seconds = settings.ALT_PM_ANALYSIS_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+        # Omitted constructor arguments fall back to settings; explicitly passed
+        # values, including None, are treated as intentional overrides.
+        self.base_url = _resolve_config_value(base_url, settings.ALT_PM_LM_STUDIO_BASE_URL)
+        self.api_key = _resolve_config_value(api_key, settings.ALT_PM_LM_STUDIO_API_KEY)
+        self.model = _resolve_config_value(model, settings.ALT_PM_LM_STUDIO_MODEL)
+        self.timeout_seconds = _resolve_config_value(timeout_seconds, settings.ALT_PM_ANALYSIS_TIMEOUT_SECONDS)
 
     def analyze(self, request: AnalysisRequest) -> AnalysisResponse:
         client = self.client or OpenAI(
@@ -73,48 +143,47 @@ class LmStudioAnalysisAdapter:
         return AnalysisResponse(raw_response=raw_response, proposals=self._parse_proposals(raw_response))
 
     @staticmethod
-    def _extract_content(completion: Any) -> str:
-        # `Any` is intentional: the OpenAI SDK returns typed completion objects, while
-        # tests and some OpenAI-compatible servers may provide raw dict-shaped payloads.
-        if isinstance(completion, dict):
-            choices = completion.get("choices", [])
-            if not choices:
-                raise LLMResponseValidationError("LLM response did not include any choices.")
-            message = choices[0].get("message") or {}
-            content = message.get("content")
-            if not isinstance(content, str) or not content.strip():
-                raise LLMResponseValidationError("LLM response choice did not include text content.")
-            return content.strip()
+    def _extract_content(completion: CompletionPayload) -> str:
+        """Extract text from OpenAI SDK objects or compatible raw payloads.
 
-        choices = getattr(completion, "choices", [])
-        if not choices:
-            raise LLMResponseValidationError("LLM response did not include any choices.")
-        message = getattr(choices[0], "message", None)
-        content = getattr(message, "content", None)
-        if not isinstance(content, str) or not content.strip():
-            raise LLMResponseValidationError("LLM response choice did not include text content.")
-        return content.strip()
+        The production OpenAI client returns a `ChatCompletion`, while tests and
+        OpenAI-compatible clients may provide a raw mapping shaped like:
+        {"choices": [{"message": {"content": "..."}}]}.
+        The two helper paths are intentionally separate so the SDK contract and
+        compatibility/test contract can evolve independently.
+        """
+        if isinstance(completion, Mapping):
+            return _extract_content_from_mapping(completion)
+        return _extract_content_from_sdk_object(completion)
 
     def _parse_proposals(self, raw_response: str) -> list[ProposedIssueUpdateDraft]:
         try:
             payload = json.loads(raw_response)
         except json.JSONDecodeError as exc:
-            raise LLMResponseValidationError("LLM response was not valid JSON.") from exc
+            message = "LLM response was not valid JSON."
+            logger.warning("LM Studio response validation failed: %s %s", message, exc)
+            _log_raw_response_preview(raw_response)
+            raise LLMResponseValidationError(message) from exc
 
         if isinstance(payload, dict):
             payload = payload.get("proposed_updates", payload.get("proposals"))
         if not isinstance(payload, list):
-            raise LLMResponseValidationError("LLM response must be a JSON array of proposed updates.")
+            _log_raw_response_preview(raw_response)
+            _raise_validation_error("LLM response must be a JSON array of proposed updates.")
 
         proposals = []
         for item in payload:
-            proposals.append(self._parse_proposal(item))
+            try:
+                proposals.append(self._parse_proposal(item))
+            except LLMResponseValidationError:
+                _log_raw_response_preview(raw_response)
+                raise
         return proposals
 
     @staticmethod
     def _parse_proposal(payload: dict) -> ProposedIssueUpdateDraft:
         if not isinstance(payload, dict):
-            raise LLMResponseValidationError("Each proposed update must be an object.")
+            _raise_validation_error("Each proposed update must be an object.")
 
         LmStudioAnalysisAdapter._validate_proposal_payload(payload)
 
@@ -152,4 +221,7 @@ class LmStudioAnalysisAdapter:
         if blank_fields:
             validation_errors.append(f"field(s) cannot be blank: {', '.join(blank_fields)}")
         if validation_errors:
-            raise LLMResponseValidationError(f"Proposed update validation failed; {'; '.join(validation_errors)}.")
+            _raise_validation_error(
+                f"Proposed update validation failed; {'; '.join(validation_errors)}.",
+                field_errors=validation_errors,
+            )

@@ -151,6 +151,19 @@
         setIdleUi();
     };
 
+    const stopLocalRecordingBeforeFinalUpload = () => {
+        cleanupTimers();
+        releaseStream();
+        mediaRecorder = null;
+        recordingSessionStartedAt = null;
+        currentFragmentStartedAt = null;
+        shouldContinueRecording = false;
+        isStopping = false;
+        setIdleUi();
+        statusNode.textContent = "Processing final fragment";
+        toggleButton.disabled = true;
+    };
+
     const scheduleRollover = () => {
         rolloverTimeoutId = window.setTimeout(() => {
             if (mediaRecorder && mediaRecorder.state === "recording") {
@@ -181,6 +194,9 @@
             audioChunks = [];
 
             try {
+                if (isFinalFragment) {
+                    stopLocalRecordingBeforeFinalUpload();
+                }
                 if (fragmentBlob.size > 0 && fragmentStartedAt) {
                     await uploadFragment(fragmentBlob, fragmentStartedAt, isFinalFragment);
                 }
@@ -243,6 +259,7 @@
         shouldContinueRecording = false;
         isStopping = true;
         cleanupTimers();
+        toggleButton.textContent = "Start recording";
         statusNode.textContent = "Uploading final fragment";
         statusNode.classList.remove("is-recording");
         mediaRecorder.stop();

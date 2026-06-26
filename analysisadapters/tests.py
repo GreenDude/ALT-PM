@@ -3,13 +3,16 @@ from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from django.apps import apps
+from django.conf import settings
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from orgadapters.models import TrackerIssue
 from voiceadapters.models import Transcript
 
-from .adapters.lm_studio import LLMResponseValidationError, LmStudioAnalysisAdapter
+from .apps import AnalysisadaptersConfig
+from .adapters.lm_studio import RAW_RESPONSE_LOG_PREVIEW_CHARS, LLMResponseValidationError, LmStudioAnalysisAdapter
 from .domain import ANALYSIS_STATUS_COMPLETED, ANALYSIS_STATUS_FAILED, AnalysisRequest, AnalysisResponse, ProposedIssueUpdateDraft
 from .models import ProposedIssueUpdate, TranscriptAnalysisRun
 from .services import TranscriptAnalysisService
@@ -54,7 +57,64 @@ def _proposal_payload(**overrides):
 
 
 class LmStudioAnalysisAdapterTests(TestCase):
-    def test_calls_openai_compatible_chat_completion_with_configured_model(self):
+    @override_settings(
+        ALT_PM_LM_STUDIO_BASE_URL="http://settings-host:1234/v1",
+        ALT_PM_LM_STUDIO_API_KEY="settings-key",
+        ALT_PM_LM_STUDIO_MODEL="settings-model",
+        ALT_PM_ANALYSIS_TIMEOUT_SECONDS=123,
+    )
+    def test_constructor_uses_settings_when_arguments_are_omitted(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        self.assertEqual(adapter.base_url, "http://settings-host:1234/v1")
+        self.assertEqual(adapter.api_key, "settings-key")
+        self.assertEqual(adapter.model, "settings-model")
+        self.assertEqual(adapter.timeout_seconds, 123)
+
+    @override_settings(
+        ALT_PM_LM_STUDIO_BASE_URL="http://settings-host:1234/v1",
+        ALT_PM_LM_STUDIO_API_KEY="settings-key",
+        ALT_PM_LM_STUDIO_MODEL="settings-model",
+        ALT_PM_ANALYSIS_TIMEOUT_SECONDS=123,
+    )
+    def test_constructor_arguments_take_precedence_even_when_none(self):
+        adapter = LmStudioAnalysisAdapter(
+            client=Mock(),
+            base_url=None,
+            api_key=None,
+            model=None,
+            timeout_seconds=None,
+        )
+
+        self.assertIsNone(adapter.base_url)
+        self.assertIsNone(adapter.api_key)
+        self.assertIsNone(adapter.model)
+        self.assertIsNone(adapter.timeout_seconds)
+
+    @override_settings(
+        ALT_PM_LM_STUDIO_BASE_URL="http://settings-host:1234/v1",
+        ALT_PM_LM_STUDIO_API_KEY="settings-key",
+        ALT_PM_LM_STUDIO_MODEL="settings-model",
+        ALT_PM_ANALYSIS_TIMEOUT_SECONDS=456,
+    )
+    def test_analyze_builds_openai_client_with_resolved_timeout(self):
+        fake_client = Mock()
+        fake_client.chat.completions.create.return_value = {
+            "choices": [{"message": {"content": json.dumps([_proposal_payload()])}}],
+        }
+
+        with patch("analysisadapters.adapters.lm_studio.OpenAI", return_value=fake_client) as openai:
+            adapter = LmStudioAnalysisAdapter(timeout_seconds=789)
+            result = adapter.analyze(AnalysisRequest(prompt="Analyze this transcript."))
+
+        self.assertEqual(result.proposals[0].issue_key, "ALT-101")
+        openai.assert_called_once_with(
+            base_url="http://settings-host:1234/v1",
+            api_key="settings-key",
+            timeout=789,
+        )
+
+    def test_calls_openai_compatible_chat_completion_with_configured_model_and_messages(self):
         client = Mock()
         client.chat.completions.create.return_value = SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps([_proposal().raw_payload | {
@@ -67,11 +127,25 @@ class LmStudioAnalysisAdapterTests(TestCase):
         )
         adapter = LmStudioAnalysisAdapter(client=client, model="google/gemma-4-e4b")
 
-        result = adapter.analyze(SimpleNamespace(prompt="Analyze this transcript."))
+        result = adapter.analyze(AnalysisRequest(prompt="Analyze this transcript."))
 
         self.assertEqual(result.proposals[0].issue_key, "ALT-101")
-        self.assertEqual(client.chat.completions.create.call_args.kwargs["model"], "google/gemma-4-e4b")
-        self.assertEqual(client.chat.completions.create.call_args.kwargs["temperature"], 0)
+        call_kwargs = client.chat.completions.create.call_args.kwargs
+        self.assertEqual(call_kwargs["model"], "google/gemma-4-e4b")
+        self.assertEqual(call_kwargs["temperature"], 0)
+        self.assertEqual(call_kwargs["messages"][0]["role"], "system")
+        self.assertIn("Return JSON only", call_kwargs["messages"][0]["content"])
+        self.assertEqual(call_kwargs["messages"][1], {"role": "user", "content": "Analyze this transcript."})
+
+    def test_api_timeout_propagates_without_attempting_to_parse_response(self):
+        client = Mock()
+        client.chat.completions.create.side_effect = TimeoutError("LM Studio request timed out")
+        adapter = LmStudioAnalysisAdapter(client=client)
+
+        with self.assertRaisesMessage(TimeoutError, "timed out"):
+            adapter.analyze(AnalysisRequest(prompt="Analyze this transcript."))
+
+        client.chat.completions.create.assert_called_once()
 
     def test_invalid_json_raises_clear_error(self):
         adapter = LmStudioAnalysisAdapter(client=Mock())
@@ -123,6 +197,24 @@ class LmStudioAnalysisAdapterTests(TestCase):
         with self.assertRaisesMessage(LLMResponseValidationError, "did not include any choices"):
             adapter._extract_content({"choices": []})
 
+    def test_extract_content_rejects_raw_mapping_with_non_list_choices(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "did not include any choices"):
+            adapter._extract_content({"choices": "not-a-list"})
+
+    def test_extract_content_rejects_raw_mapping_with_non_object_choice(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "did not include text content"):
+            adapter._extract_content({"choices": ["not-an-object"]})
+
+    def test_extract_content_rejects_raw_mapping_with_non_object_message(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "did not include text content"):
+            adapter._extract_content({"choices": [{"message": "not-an-object"}]})
+
     def test_extract_content_rejects_dict_choice_without_text_content(self):
         adapter = LmStudioAnalysisAdapter(client=Mock())
 
@@ -141,6 +233,93 @@ class LmStudioAnalysisAdapterTests(TestCase):
 
         with self.assertRaisesMessage(LLMResponseValidationError, "JSON array"):
             adapter._parse_proposals(json.dumps({"unexpected": []}))
+
+    def test_non_object_proposal_item_raises_clear_error(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "must be an object"):
+            adapter._parse_proposals(json.dumps(["not-an-object"]))
+
+    def test_validation_failures_are_logged(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertLogs("analysisadapters.adapters.lm_studio", level="DEBUG") as logs:
+            with self.assertRaisesMessage(LLMResponseValidationError, "valid JSON"):
+                adapter._parse_proposals("not json")
+
+        self.assertIn("LM Studio response validation failed", logs.output[0])
+        self.assertIn("LM Studio raw response preview: not json", logs.output[1])
+
+    def test_raw_response_preview_is_not_logged_at_warning_level(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertLogs("analysisadapters.adapters.lm_studio", level="WARNING") as logs:
+            with self.assertRaisesMessage(LLMResponseValidationError, "valid JSON"):
+                adapter._parse_proposals("not json")
+
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("LM Studio response validation failed", logs.output[0])
+        self.assertNotIn("raw response preview", logs.output[0])
+
+    def test_raw_response_preview_at_exact_limit_is_not_truncated(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+        raw_response = "x" * RAW_RESPONSE_LOG_PREVIEW_CHARS
+
+        with self.assertLogs("analysisadapters.adapters.lm_studio", level="DEBUG") as logs:
+            with self.assertRaisesMessage(LLMResponseValidationError, "valid JSON"):
+                adapter._parse_proposals(raw_response)
+
+        preview_log = logs.output[1]
+        self.assertIn(f"LM Studio raw response preview: {raw_response}", preview_log)
+        self.assertNotIn("...", preview_log)
+
+    def test_raw_response_preview_is_truncated_in_parse_failure_logs(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+        raw_response = "x" * (RAW_RESPONSE_LOG_PREVIEW_CHARS + 20)
+
+        with self.assertLogs("analysisadapters.adapters.lm_studio", level="DEBUG") as logs:
+            with self.assertRaisesMessage(LLMResponseValidationError, "valid JSON"):
+                adapter._parse_proposals(raw_response)
+
+        preview_log = logs.output[1]
+        self.assertIn("LM Studio raw response preview:", preview_log)
+        self.assertIn("...", preview_log)
+        self.assertNotIn("x" * (RAW_RESPONSE_LOG_PREVIEW_CHARS + 20), preview_log)
+
+    def test_raw_response_preview_normalizes_whitespace(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertLogs("analysisadapters.adapters.lm_studio", level="DEBUG") as logs:
+            with self.assertRaisesMessage(LLMResponseValidationError, "valid JSON"):
+                adapter._parse_proposals("not\n\n\tjson   please")
+
+        self.assertIn("LM Studio raw response preview: not json please", logs.output[1])
+
+    def test_raw_response_preview_is_logged_for_invalid_proposal_schema(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+        raw_response = json.dumps([_proposal_payload(rationale="")])
+
+        with self.assertLogs("analysisadapters.adapters.lm_studio", level="DEBUG") as logs:
+            with self.assertRaisesMessage(LLMResponseValidationError, "cannot be blank"):
+                adapter._parse_proposals(raw_response)
+
+        self.assertTrue(any("field(s) cannot be blank: rationale" in entry for entry in logs.output))
+        self.assertIn("LM Studio raw response preview:", logs.output[-1])
+        self.assertIn("ALT-101", logs.output[-1])
+
+    def test_validation_error_carries_structured_field_errors(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaises(LLMResponseValidationError) as context:
+            adapter._parse_proposal(_proposal_payload(issue_key="", rationale=123))
+
+        self.assertEqual(
+            context.exception.field_errors,
+            [
+                "field(s) must be strings: rationale",
+                "field(s) cannot be blank: issue_key",
+            ],
+        )
 
     def test_missing_required_proposal_field_raises_clear_error(self):
         adapter = LmStudioAnalysisAdapter(client=Mock())
@@ -197,6 +376,24 @@ class AnalysisDomainTests(TestCase):
 
         with self.assertRaises(FrozenInstanceError):
             request.prompt = "mutated"
+
+    def test_domain_dataclasses_support_value_comparison_and_repr(self):
+        first = AnalysisResponse(raw_response="[]", proposals=[_proposal()])
+        second = AnalysisResponse(raw_response="[]", proposals=[_proposal()])
+
+        self.assertEqual(first, second)
+        self.assertIn("AnalysisResponse", repr(first))
+
+
+class AnalysisAppConfigTests(TestCase):
+    def test_analysisadapters_is_registered_in_installed_apps(self):
+        self.assertIn("analysisadapters", settings.INSTALLED_APPS)
+        self.assertEqual(apps.get_app_config("analysisadapters").name, "analysisadapters")
+
+    def test_app_config_is_minimal_and_has_no_startup_hooks(self):
+        self.assertEqual(AnalysisadaptersConfig.default_auto_field, "django.db.models.BigAutoField")
+        self.assertEqual(AnalysisadaptersConfig.name, "analysisadapters")
+        self.assertNotIn("ready", AnalysisadaptersConfig.__dict__)
 
 
 class TranscriptAnalysisServiceTests(TestCase):

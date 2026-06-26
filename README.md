@@ -45,7 +45,7 @@ export ALT_PM_WHISPER_MODEL_PATH=$HOME/whisper-models/ggml-base.en.bin
 
 For local-only development, you can instead edit the matching values in `config/settings.py`. If `whisper-cli` is not on your `PATH`, `ALT_PM_WHISPER_CLI_PATH` must point to the executable. If the model is somewhere else, `ALT_PM_WHISPER_MODEL_PATH` must point to the `.bin` model file. Missing or invalid paths will show as transcript failures in the dashboard instead of preventing Django from starting.
 
-To pull Linear issue references, prefer `LINEAR_API_KEY` in your shell for shared or deployed environments. For local development only, you can paste your API key into `LOCAL_LINEAR_API_KEY` in `config/settings.py`. If no key is configured, the dashboard still loads and shows a clear Linear refresh error.
+To pull Linear issue references, set `LINEAR_API_KEY` in your shell or paste it into `LINEAR_API_KEY` in `config/settings.py`. If no key is configured, ALT PM skips Linear refreshes and continues using any cached issues already in the database.
 
 ### 4. Prepare and run Django
 

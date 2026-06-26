@@ -293,6 +293,37 @@ class DashboardViewTests(TestCase):
         self.assertEqual(response.status_code, 302)
         refresh_issue_cache.assert_called_once()
 
+    def test_manual_linear_refresh_reports_skipped_without_error(self):
+        with patch("dashboard.views.refresh_issue_cache") as refresh_issue_cache:
+            refresh_issue_cache.return_value = SimpleNamespace(
+                succeeded=False,
+                skipped=True,
+                synced_count=0,
+                error="LINEAR_API_KEY is not configured; skipping Linear refresh.",
+            )
+
+            response = self.client.post(reverse("dashboard:refresh-linear-issues"), follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Linear refresh skipped because LINEAR_API_KEY is not configured.")
+        self.assertNotContains(response, "Linear refresh failed")
+
+    def test_dashboard_load_does_not_show_backend_error_when_linear_refresh_skips(self):
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache") as refresh_issue_cache,
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
+            ):
+                refresh_issue_cache.return_value = SimpleNamespace(succeeded=False, skipped=True, error="")
+                response = self.client.get(reverse("dashboard:home"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Linear refresh failed")
+
     def test_clear_backend_feedback_hides_feedback_for_session(self):
         with (
             patch("dashboard.views.refresh_issue_cache") as refresh_issue_cache,
@@ -444,3 +475,23 @@ class DashboardViewTests(TestCase):
 
         self.assertContains(response, "Transcript analysis failed")
         self.assertContains(response, "LM Studio is offline")
+
+    def test_analysis_validation_failure_uses_user_friendly_backend_feedback(self):
+        _analysis_run(
+            status="failed",
+            error="Proposed update validation failed; field(s) cannot be blank: rationale.",
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
+            ):
+                response = self.client.get(reverse("dashboard:home"))
+
+        self.assertContains(response, "The LLM returned a response ALT-PM could not convert")
+        self.assertNotContains(response, "field(s) cannot be blank")

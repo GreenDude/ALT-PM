@@ -3,6 +3,9 @@ from typing import Any
 
 
 TRACKER_PROVIDER_LINEAR = "linear"
+ISSUE_TRACKER_STATUS_SUCCESS = "success"
+ISSUE_TRACKER_STATUS_FAILED = "failed"
+ISSUE_TRACKER_STATUS_SKIPPED = "skipped"
 
 
 @dataclass(frozen=True)
@@ -26,4 +29,8 @@ class IssueTrackerSyncResult:
 
     @property
     def succeeded(self):
-        return self.status == "success"
+        return self.status == ISSUE_TRACKER_STATUS_SUCCESS
+
+    @property
+    def skipped(self):
+        return self.status == ISSUE_TRACKER_STATUS_SKIPPED
