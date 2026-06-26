@@ -98,11 +98,12 @@
         }
     };
 
-    const uploadFragment = async (blob, startedAt) => {
+    const uploadFragment = async (blob, startedAt, isFinalFragment) => {
         const wavBlob = await convertBlobToWav(blob);
         const formData = new FormData();
         formData.append("recording", wavBlob, "fragment.wav");
         formData.append("started_at", startedAt.toISOString());
+        formData.append("is_final_fragment", isFinalFragment ? "true" : "false");
 
         const response = await fetch(uploadUrl, {
             method: "POST",
@@ -150,6 +151,19 @@
         setIdleUi();
     };
 
+    const stopLocalRecordingBeforeFinalUpload = () => {
+        cleanupTimers();
+        releaseStream();
+        mediaRecorder = null;
+        recordingSessionStartedAt = null;
+        currentFragmentStartedAt = null;
+        shouldContinueRecording = false;
+        isStopping = false;
+        setIdleUi();
+        statusNode.textContent = "Processing final fragment";
+        toggleButton.disabled = true;
+    };
+
     const scheduleRollover = () => {
         rolloverTimeoutId = window.setTimeout(() => {
             if (mediaRecorder && mediaRecorder.state === "recording") {
@@ -176,11 +190,15 @@
         mediaRecorder.addEventListener("stop", async () => {
             const fragmentBlob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" });
             const fragmentStartedAt = currentFragmentStartedAt;
+            const isFinalFragment = isStopping;
             audioChunks = [];
 
             try {
+                if (isFinalFragment) {
+                    stopLocalRecordingBeforeFinalUpload();
+                }
                 if (fragmentBlob.size > 0 && fragmentStartedAt) {
-                    await uploadFragment(fragmentBlob, fragmentStartedAt);
+                    await uploadFragment(fragmentBlob, fragmentStartedAt, isFinalFragment);
                 }
             } catch (error) {
                 console.error(error);
@@ -241,6 +259,7 @@
         shouldContinueRecording = false;
         isStopping = true;
         cleanupTimers();
+        toggleButton.textContent = "Start recording";
         statusNode.textContent = "Uploading final fragment";
         statusNode.classList.remove("is-recording");
         mediaRecorder.stop();

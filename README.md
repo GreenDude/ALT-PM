@@ -45,7 +45,20 @@ export ALT_PM_WHISPER_MODEL_PATH=$HOME/whisper-models/ggml-base.en.bin
 
 For local-only development, you can instead edit the matching values in `config/settings.py`. If `whisper-cli` is not on your `PATH`, `ALT_PM_WHISPER_CLI_PATH` must point to the executable. If the model is somewhere else, `ALT_PM_WHISPER_MODEL_PATH` must point to the `.bin` model file. Missing or invalid paths will show as transcript failures in the dashboard instead of preventing Django from starting.
 
-To pull Linear issue references, prefer `LINEAR_API_KEY` in your shell for shared or deployed environments. For local development only, you can paste your API key into `LOCAL_LINEAR_API_KEY` in `config/settings.py`. If no key is configured, the dashboard still loads and shows a clear Linear refresh error.
+To pull Linear issue references, set `LINEAR_API_KEY` in your shell or paste it into `LINEAR_API_KEY` in `config/settings.py`. If no key is configured, ALT PM skips Linear refreshes and continues using any cached issues already in the database.
+
+ALT PM sends transcript analysis prompts to LM Studio by default through its OpenAI-compatible API. The default local values live in `config/settings.py` and can be overridden from the shell:
+
+```text
+ALT_PM_LM_STUDIO_BASE_URL = "http://localhost:1234/v1"
+ALT_PM_LM_STUDIO_API_KEY = "lm-studio"
+ALT_PM_LM_STUDIO_MODEL = "google/gemma-4-e4b"
+ALT_PM_ANALYSIS_TIMEOUT_SECONDS = 300
+```
+
+Constructor arguments inside the LM Studio adapter are mainly for tests and advanced callers. Omitted arguments fall back to Django settings; explicitly passed values, including `None`, are treated as intentional overrides.
+
+Linear refreshes are skipped when `LINEAR_API_KEY` is missing so local development can continue with cached issues. Applying approved updates to Linear still requires a configured key and will report a clear failure if credentials or cached issue data are missing.
 
 ### 4. Prepare and run Django
 

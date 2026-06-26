@@ -257,9 +257,31 @@
                             <p class="rationale">{{ proposal.rationale }}</p>
 
                             <div class="action-row">
-                                <button class="primary-button" type="button">Approve</button>
-                                <button class="ghost-button" type="button">Edit before approval</button>
-                                <button class="danger-button" type="button">Reject</button>
+                                {% if proposal.can_apply %}
+                                    <form action="{% url 'dashboard:approve-proposed-update' proposal.id %}" method="post">
+                                        {% csrf_token %}
+                                        <button class="primary-button" type="submit">Approve</button>
+                                    </form>
+                                    <button
+                                        class="ghost-button proposal-edit-button"
+                                        type="button"
+                                        data-proposal-id="{{ proposal.id }}"
+                                        data-issue-key="{{ proposal.issue_key }}"
+                                        data-update-type="{{ proposal.update_type }}"
+                                        data-proposed-value="{{ proposal.proposed_value }}"
+                                        data-approve-url="{% url 'dashboard:approve-proposed-update' proposal.id %}"
+                                    >
+                                        Edit before approval
+                                    </button>
+                                {% elif proposal.status == "Pending" %}
+                                    <span class="unsupported-note">Apply not supported yet</span>
+                                {% endif %}
+                                {% if proposal.can_reject %}
+                                    <form action="{% url 'dashboard:reject-proposed-update' proposal.id %}" method="post">
+                                        {% csrf_token %}
+                                        <button class="danger-button" type="submit">Reject</button>
+                                    </form>
+                                {% endif %}
                             </div>
                         </article>
                     {% empty %}
@@ -290,9 +312,36 @@
             <pre class="transcript-modal-body" id="transcript-modal-body"></pre>
         </section>
     </div>
+    <div class="modal-backdrop" id="proposal-modal" hidden>
+        <section
+            class="transcript-modal proposal-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="proposal-modal-title"
+        >
+            <div class="transcript-modal-header">
+                <div>
+                    <p class="panel-label">Edit before approval</p>
+                    <h2 id="proposal-modal-title">Proposed update</h2>
+                    <p class="transcript-modal-meta" id="proposal-modal-meta"></p>
+                </div>
+                <button class="ghost-button" id="proposal-modal-close" type="button">Close</button>
+            </div>
+            <form class="proposal-modal-form" id="proposal-modal-form" method="post">
+                {% csrf_token %}
+                <label class="value-label" for="proposal-modal-value">Proposed value</label>
+                <textarea id="proposal-modal-value" name="proposed_value" rows="6" required></textarea>
+                <div class="action-row">
+                    <button class="primary-button" type="submit">Apply edited update</button>
+                    <button class="ghost-button" id="proposal-modal-cancel" type="button">Cancel</button>
+                </div>
+            </form>
+        </section>
+    </div>
     <script src="{% static 'dashboard/recorder.js' %}"></script>
     <script src="{% static 'dashboard/collapsible-panels.js' %}"></script>
     <script src="{% static 'dashboard/issue-filters.js' %}"></script>
     <script src="{% static 'dashboard/transcript-modal.js' %}"></script>
+    <script src="{% static 'dashboard/proposal-modal.js' %}"></script>
 </body>
 </html>
