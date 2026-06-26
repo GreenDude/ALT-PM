@@ -7,7 +7,14 @@ from urllib.request import Request, urlopen
 import certifi
 from django.conf import settings
 
-from orgadapters.domain import IssueReference, TRACKER_PROVIDER_LINEAR
+from orgadapters.domain import (
+    ISSUE_UPDATE_STATUS_APPLIED,
+    ISSUE_UPDATE_STATUS_FAILED,
+    IssueReference,
+    IssueUpdateRequest,
+    IssueUpdateResult,
+    TRACKER_PROVIDER_LINEAR,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -35,6 +42,55 @@ query Issues($first: Int!, $after: String) {
     pageInfo {
       hasNextPage
       endCursor
+    }
+  }
+}
+"""
+
+ISSUE_STATES_QUERY = """
+query IssueWorkflowStates($issueId: String!) {
+  issue(id: $issueId) {
+    id
+    team {
+      states {
+        nodes {
+          id
+          name
+        }
+      }
+    }
+  }
+}
+"""
+
+ISSUE_UPDATE_MUTATION = """
+mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {
+  issueUpdate(id: $id, input: $input) {
+    success
+    issue {
+      id
+      identifier
+      url
+      state {
+        name
+      }
+    }
+  }
+}
+"""
+
+COMMENT_CREATE_MUTATION = """
+mutation CommentCreate($input: CommentCreateInput!) {
+  commentCreate(input: $input) {
+    success
+    comment {
+      id
+      body
+      url
+      issue {
+        id
+        identifier
+      }
     }
   }
 }
@@ -89,6 +145,25 @@ class LinearIssueTrackerAdapter:
 
         return issues
 
+    def apply_update(self, request: IssueUpdateRequest) -> IssueUpdateResult:
+        try:
+            if not self.api_key:
+                raise ValueError("LINEAR_API_KEY is required to apply Linear updates.")
+            if self._is_status_update(request.update_type):
+                return self._apply_status_update(request)
+            if self._is_comment_update(request.update_type):
+                return self._apply_comment_update(request)
+            raise ValueError(f"Unsupported Linear update type: {request.update_type}")
+        except Exception as exc:
+            logger.warning("Linear update failed for %s: %s", request.issue_key, exc)
+            return IssueUpdateResult(
+                provider=self.provider_name,
+                issue_key=request.issue_key,
+                update_type=request.update_type,
+                status=ISSUE_UPDATE_STATUS_FAILED,
+                error=str(exc),
+            )
+
     def _execute_graphql(self, payload: dict) -> dict:
         body = json.dumps(payload).encode("utf-8")
         request = Request(
@@ -129,3 +204,83 @@ class LinearIssueTrackerAdapter:
             team_key=(node.get("team") or {}).get("key", ""),
             raw_payload=node,
         )
+
+    def _apply_status_update(self, request: IssueUpdateRequest) -> IssueUpdateResult:
+        state_id = self._state_id_for_name(request.external_id, request.proposed_value)
+        payload = self._execute_graphql(
+            {
+                "query": ISSUE_UPDATE_MUTATION,
+                "variables": {
+                    "id": request.external_id,
+                    "input": {"stateId": state_id},
+                },
+            }
+        )
+        mutation_payload = payload.get("data", {}).get("issueUpdate") or {}
+        if not mutation_payload.get("success"):
+            raise ValueError("Linear issueUpdate did not report success.")
+        return IssueUpdateResult(
+            provider=self.provider_name,
+            issue_key=request.issue_key,
+            update_type=request.update_type,
+            status=ISSUE_UPDATE_STATUS_APPLIED,
+            raw_payload=mutation_payload,
+        )
+
+    def _apply_comment_update(self, request: IssueUpdateRequest) -> IssueUpdateResult:
+        body = request.proposed_value.strip()
+        if not body:
+            raise ValueError("Linear comment body cannot be blank.")
+
+        payload = self._execute_graphql(
+            {
+                "query": COMMENT_CREATE_MUTATION,
+                "variables": {
+                    "input": {
+                        "issueId": request.external_id,
+                        "body": body,
+                    },
+                },
+            }
+        )
+        mutation_payload = payload.get("data", {}).get("commentCreate") or {}
+        if not mutation_payload.get("success"):
+            raise ValueError("Linear commentCreate did not report success.")
+        return IssueUpdateResult(
+            provider=self.provider_name,
+            issue_key=request.issue_key,
+            update_type=request.update_type,
+            status=ISSUE_UPDATE_STATUS_APPLIED,
+            raw_payload=mutation_payload,
+        )
+
+    def _state_id_for_name(self, issue_id: str, state_name: str) -> str:
+        target = state_name.strip().lower()
+        if not target:
+            raise ValueError("Linear target status cannot be blank.")
+
+        payload = self._execute_graphql(
+            {
+                "query": ISSUE_STATES_QUERY,
+                "variables": {"issueId": issue_id},
+            }
+        )
+        states = (
+            payload.get("data", {})
+            .get("issue", {})
+            .get("team", {})
+            .get("states", {})
+            .get("nodes", [])
+        )
+        for state in states:
+            if str(state.get("name", "")).strip().lower() == target:
+                return state["id"]
+        raise ValueError(f"Linear state was not found for proposed status: {state_name}")
+
+    @staticmethod
+    def _is_status_update(update_type: str) -> bool:
+        return "status" in update_type.strip().lower()
+
+    @staticmethod
+    def _is_comment_update(update_type: str) -> bool:
+        return "comment" in update_type.strip().lower()

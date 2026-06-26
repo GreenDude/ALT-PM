@@ -8,8 +8,11 @@ from .domain import (
     ISSUE_TRACKER_STATUS_FAILED,
     ISSUE_TRACKER_STATUS_SKIPPED,
     ISSUE_TRACKER_STATUS_SUCCESS,
+    ISSUE_UPDATE_STATUS_FAILED,
     IssueReference,
     IssueTrackerSyncResult,
+    IssueUpdateRequest,
+    IssueUpdateResult,
     TRACKER_PROVIDER_LINEAR,
 )
 from .models import TrackerIssue
@@ -68,6 +71,39 @@ class IssueTrackerService:
             for issue in TrackerIssue.objects.filter(provider=self.provider).order_by("identifier")
         ]
 
+    def apply_issue_update(self, issue_key: str, update_type: str, proposed_value: str) -> IssueUpdateResult:
+        try:
+            cached_issue = TrackerIssue.objects.get(provider=self.provider, identifier=issue_key)
+        except TrackerIssue.DoesNotExist:
+            return IssueUpdateResult(
+                provider=self.provider,
+                issue_key=issue_key,
+                update_type=update_type,
+                status=ISSUE_UPDATE_STATUS_FAILED,
+                error=f"Cached issue was not found for {issue_key}. Refresh Linear and try again.",
+            )
+
+        try:
+            adapter = self._select_adapter()
+            return adapter.apply_update(
+                IssueUpdateRequest(
+                    provider=self.provider,
+                    issue_key=issue_key,
+                    external_id=cached_issue.external_id,
+                    update_type=update_type,
+                    proposed_value=proposed_value,
+                )
+            )
+        except Exception as exc:
+            logger.warning("Issue tracker apply failed for %s: %s", issue_key, exc)
+            return IssueUpdateResult(
+                provider=self.provider,
+                issue_key=issue_key,
+                update_type=update_type,
+                status=ISSUE_UPDATE_STATUS_FAILED,
+                error=str(exc),
+            )
+
     def _select_adapter(self):
         if self.provider == TRACKER_PROVIDER_LINEAR:
             return LinearIssueTrackerAdapter()
@@ -80,3 +116,7 @@ def refresh_issue_cache() -> IssueTrackerSyncResult:
 
 def get_cached_issue_references() -> list[IssueReference]:
     return IssueTrackerService().get_cached_issue_references()
+
+
+def apply_issue_update(issue_key: str, update_type: str, proposed_value: str) -> IssueUpdateResult:
+    return IssueTrackerService().apply_issue_update(issue_key, update_type, proposed_value)

@@ -9,6 +9,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from orgadapters.models import TrackerIssue
+from orgadapters.domain import ISSUE_UPDATE_STATUS_APPLIED, ISSUE_UPDATE_STATUS_FAILED, IssueUpdateResult
 from voiceadapters.models import Transcript
 
 from .apps import AnalysisadaptersConfig
@@ -197,6 +198,12 @@ class LmStudioAnalysisAdapterTests(TestCase):
         with self.assertRaisesMessage(LLMResponseValidationError, "did not include any choices"):
             adapter._extract_content({"choices": []})
 
+    def test_extract_content_rejects_malformed_sdk_like_object_without_choices(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "did not include any choices"):
+            adapter._extract_content(SimpleNamespace(unexpected=[]))
+
     def test_extract_content_rejects_raw_mapping_with_non_list_choices(self):
         adapter = LmStudioAnalysisAdapter(client=Mock())
 
@@ -239,6 +246,18 @@ class LmStudioAnalysisAdapterTests(TestCase):
 
         with self.assertRaisesMessage(LLMResponseValidationError, "must be an object"):
             adapter._parse_proposals(json.dumps(["not-an-object"]))
+
+    def test_mixed_valid_and_invalid_proposals_fail_all_or_nothing(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+        raw_response = json.dumps([_proposal_payload(), _proposal_payload(issue_key="")])
+
+        with self.assertLogs("analysisadapters.adapters.lm_studio", level="DEBUG") as logs:
+            with self.assertRaises(LLMResponseValidationError) as context:
+                adapter._parse_proposals(raw_response)
+
+        self.assertEqual(context.exception.field_errors, ["field(s) cannot be blank: issue_key"])
+        self.assertTrue(any("field(s) cannot be blank: issue_key" in entry for entry in logs.output))
+        self.assertIn("LM Studio raw response preview:", logs.output[-1])
 
     def test_validation_failures_are_logged(self):
         adapter = LmStudioAnalysisAdapter(client=Mock())
@@ -317,6 +336,23 @@ class LmStudioAnalysisAdapterTests(TestCase):
             context.exception.field_errors,
             [
                 "field(s) must be strings: rationale",
+                "field(s) cannot be blank: issue_key",
+            ],
+        )
+
+    def test_validation_collects_missing_non_string_confidence_and_blank_fields(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+        payload = _proposal_payload(issue_key=" ", confidence=0.9)
+        del payload["rationale"]
+
+        with self.assertRaises(LLMResponseValidationError) as context:
+            adapter._parse_proposal(payload)
+
+        self.assertEqual(
+            context.exception.field_errors,
+            [
+                "missing required field(s): rationale",
+                "field(s) must be strings: confidence",
                 "field(s) cannot be blank: issue_key",
             ],
         )
@@ -446,6 +482,29 @@ class TranscriptAnalysisServiceTests(TestCase):
         self.assertIn("Implement analysis", prompt)
         self.assertIn("description", prompt)
 
+    def test_build_prompt_instructs_title_based_issue_matching(self):
+        transcript = _transcript(text="Implement voice input should be moved to done.")
+        TrackerIssue.objects.create(
+            provider="linear",
+            external_id="geo-22",
+            identifier="GEO-22",
+            title="Implement voice input",
+            url="https://linear.app/acme/issue/geo-22/implement-voice-input",
+            state="In Progress",
+            team_key="GEO",
+            raw_payload={},
+            last_synced_at=timezone.now(),
+        )
+        service = TranscriptAnalysisService()
+
+        prompt = service.build_prompt(service._new_transcripts(), service._issue_context())
+
+        self.assertIn("matching either the issue identifier or the issue title", prompt)
+        self.assertIn("Implement voice input should be moved to done", prompt)
+        self.assertIn("\"identifier\": \"GEO-22\"", prompt)
+        self.assertIn("\"title\": \"Implement voice input\"", prompt)
+        self.assertIn("return issue_key 'GEO-22'", prompt)
+
     def test_valid_response_persists_proposed_updates(self):
         _transcript()
         service = TranscriptAnalysisService()
@@ -459,6 +518,125 @@ class TranscriptAnalysisServiceTests(TestCase):
         self.assertEqual(run.status, ANALYSIS_STATUS_COMPLETED)
         self.assertEqual(ProposedIssueUpdate.objects.count(), 1)
         self.assertEqual(ProposedIssueUpdate.objects.get().issue_key, "ALT-101")
+
+    def test_approve_status_proposal_marks_applied_on_success(self):
+        proposal = ProposedIssueUpdate.objects.create(
+            analysis_run=TranscriptAnalysisRun.objects.create(provider="lm_studio", model="model", status=ANALYSIS_STATUS_COMPLETED),
+            issue_key="GEO-22",
+            update_type="Status update",
+            confidence="High",
+            current_value="Todo",
+            proposed_value="Done",
+            rationale="Transcript says it is done.",
+        )
+        service = TranscriptAnalysisService()
+
+        with patch(
+            "analysisadapters.services.apply_issue_update",
+            return_value=IssueUpdateResult(
+                provider="linear",
+                issue_key="GEO-22",
+                update_type="Status update",
+                status=ISSUE_UPDATE_STATUS_APPLIED,
+                raw_payload={"issueUpdate": {"success": True}},
+            ),
+        ) as apply_update:
+            updated = service.approve_proposed_update(proposal.id)
+
+        apply_update.assert_called_once_with("GEO-22", "Status update", "Done")
+        self.assertEqual(updated.status, ProposedIssueUpdate.STATUS_APPLIED)
+        self.assertEqual(updated.raw_payload["apply_result"]["status"], ISSUE_UPDATE_STATUS_APPLIED)
+
+    def test_approve_failure_marks_failed_and_stores_error(self):
+        proposal = ProposedIssueUpdate.objects.create(
+            analysis_run=TranscriptAnalysisRun.objects.create(provider="lm_studio", model="model", status=ANALYSIS_STATUS_COMPLETED),
+            issue_key="GEO-22",
+            update_type="Status update",
+            confidence="High",
+            current_value="Todo",
+            proposed_value="Unknown",
+            rationale="Transcript says it moved.",
+        )
+        service = TranscriptAnalysisService()
+
+        with patch(
+            "analysisadapters.services.apply_issue_update",
+            return_value=IssueUpdateResult(
+                provider="linear",
+                issue_key="GEO-22",
+                update_type="Status update",
+                status=ISSUE_UPDATE_STATUS_FAILED,
+                error="Linear state was not found",
+            ),
+        ):
+            updated = service.approve_proposed_update(proposal.id)
+
+        self.assertEqual(updated.status, ProposedIssueUpdate.STATUS_FAILED)
+        self.assertEqual(updated.raw_payload["apply_result"]["error"], "Linear state was not found")
+
+    def test_approve_with_edit_override_updates_value_before_apply(self):
+        proposal = ProposedIssueUpdate.objects.create(
+            analysis_run=TranscriptAnalysisRun.objects.create(provider="lm_studio", model="model", status=ANALYSIS_STATUS_COMPLETED),
+            issue_key="GEO-22",
+            update_type="comment",
+            confidence="Medium",
+            current_value="",
+            proposed_value="Original comment",
+            rationale="Transcript requested a comment.",
+        )
+        service = TranscriptAnalysisService()
+
+        with patch(
+            "analysisadapters.services.apply_issue_update",
+            return_value=IssueUpdateResult(
+                provider="linear",
+                issue_key="GEO-22",
+                update_type="comment",
+                status=ISSUE_UPDATE_STATUS_APPLIED,
+                raw_payload={"commentCreate": {"success": True}},
+            ),
+        ) as apply_update:
+            updated = service.approve_proposed_update(proposal.id, " Edited comment ")
+
+        apply_update.assert_called_once_with("GEO-22", "comment", "Edited comment")
+        self.assertEqual(updated.proposed_value, "Edited comment")
+        self.assertEqual(updated.status, ProposedIssueUpdate.STATUS_APPLIED)
+
+    def test_reject_marks_pending_proposal_rejected_without_linear_call(self):
+        proposal = ProposedIssueUpdate.objects.create(
+            analysis_run=TranscriptAnalysisRun.objects.create(provider="lm_studio", model="model", status=ANALYSIS_STATUS_COMPLETED),
+            issue_key="GEO-22",
+            update_type="Status update",
+            confidence="High",
+            current_value="Todo",
+            proposed_value="Done",
+            rationale="Transcript says it is done.",
+        )
+        service = TranscriptAnalysisService()
+
+        with patch("analysisadapters.services.apply_issue_update") as apply_update:
+            updated = service.reject_proposed_update(proposal.id)
+
+        apply_update.assert_not_called()
+        self.assertEqual(updated.status, ProposedIssueUpdate.STATUS_REJECTED)
+
+    def test_unsupported_proposal_type_cannot_be_approved(self):
+        proposal = ProposedIssueUpdate.objects.create(
+            analysis_run=TranscriptAnalysisRun.objects.create(provider="lm_studio", model="model", status=ANALYSIS_STATUS_COMPLETED),
+            issue_key="GEO-22",
+            update_type="title update",
+            confidence="Low",
+            current_value="Old",
+            proposed_value="New",
+            rationale="Transcript suggested a title.",
+        )
+        service = TranscriptAnalysisService()
+
+        with patch("analysisadapters.services.apply_issue_update") as apply_update:
+            with self.assertRaisesMessage(ValueError, "not supported"):
+                service.approve_proposed_update(proposal.id)
+
+        apply_update.assert_not_called()
 
     def test_no_new_transcripts_skips_llm_call(self):
         service = TranscriptAnalysisService()

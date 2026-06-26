@@ -4,6 +4,7 @@ import logging
 from django.conf import settings
 from django.db import transaction
 
+from orgadapters.services import apply_issue_update
 from orgadapters.models import TrackerIssue
 from voiceadapters.models import Transcript
 
@@ -21,6 +22,7 @@ from .models import ProposedIssueUpdate, TranscriptAnalysisRun
 
 
 logger = logging.getLogger(__name__)
+SUPPORTED_APPLY_KEYWORDS = ("status", "comment")
 
 
 class TranscriptAnalysisService:
@@ -97,7 +99,10 @@ class TranscriptAnalysisService:
         payload = {
             "task": (
                 "Analyze the transcripts and propose project issue updates. "
-                "Only propose changes grounded in the transcript text and cached issue context."
+                "Only propose changes grounded in the transcript text and cached issue context. "
+                "Resolve issue references by matching either the issue identifier or the issue title. "
+                "For example, if a transcript says 'Implement voice input should be moved to done' "
+                "and cached issue GEO-22 has title 'Implement voice input', return issue_key 'GEO-22'."
             ),
             "transcript_files": [
                 {
@@ -129,6 +134,7 @@ class TranscriptAnalysisService:
     def get_proposed_updates(self) -> list[dict]:
         return [
             {
+                "id": proposal.id,
                 "issue_key": proposal.issue_key,
                 "status": proposal.status,
                 "update_type": proposal.update_type,
@@ -136,9 +142,49 @@ class TranscriptAnalysisService:
                 "current_value": proposal.current_value,
                 "proposed_value": proposal.proposed_value,
                 "rationale": proposal.rationale,
+                "is_apply_supported": self.is_apply_supported(proposal.update_type),
+                "can_apply": proposal.status == ProposedIssueUpdate.STATUS_PENDING and self.is_apply_supported(proposal.update_type),
+                "can_reject": proposal.status == ProposedIssueUpdate.STATUS_PENDING,
             }
             for proposal in ProposedIssueUpdate.objects.all()
         ]
+
+    def approve_proposed_update(self, proposal_id: int, proposed_value_override: str | None = None) -> ProposedIssueUpdate:
+        proposal = ProposedIssueUpdate.objects.get(id=proposal_id)
+        if proposal.status != ProposedIssueUpdate.STATUS_PENDING:
+            raise ValueError("Only pending proposed updates can be approved.")
+        if not self.is_apply_supported(proposal.update_type):
+            raise ValueError(f"Applying {proposal.update_type} updates is not supported yet.")
+
+        if proposed_value_override is not None:
+            proposed_value = proposed_value_override.strip()
+            if not proposed_value:
+                raise ValueError("Edited proposed value cannot be blank.")
+            proposal.proposed_value = proposed_value
+
+        result = apply_issue_update(proposal.issue_key, proposal.update_type, proposal.proposed_value)
+        raw_payload = proposal.raw_payload or {}
+        raw_payload["apply_result"] = {
+            "provider": result.provider,
+            "status": result.status,
+            "error": result.error,
+            "raw_payload": result.raw_payload or {},
+        }
+        proposal.raw_payload = raw_payload
+        if result.succeeded:
+            proposal.status = ProposedIssueUpdate.STATUS_APPLIED
+        else:
+            proposal.status = ProposedIssueUpdate.STATUS_FAILED
+        proposal.save(update_fields=["proposed_value", "status", "raw_payload", "updated_at"])
+        return proposal
+
+    def reject_proposed_update(self, proposal_id: int) -> ProposedIssueUpdate:
+        proposal = ProposedIssueUpdate.objects.get(id=proposal_id)
+        if proposal.status != ProposedIssueUpdate.STATUS_PENDING:
+            raise ValueError("Only pending proposed updates can be rejected.")
+        proposal.status = ProposedIssueUpdate.STATUS_REJECTED
+        proposal.save(update_fields=["status", "updated_at"])
+        return proposal
 
     def get_failed_runs(self) -> list[dict]:
         return [
@@ -154,6 +200,11 @@ class TranscriptAnalysisService:
     def clear_proposed_updates(self) -> int:
         deleted_count, _deleted_by_model = ProposedIssueUpdate.objects.all().delete()
         return deleted_count
+
+    @staticmethod
+    def is_apply_supported(update_type: str) -> bool:
+        normalized = update_type.strip().lower()
+        return any(keyword in normalized for keyword in SUPPORTED_APPLY_KEYWORDS)
 
     def _new_transcripts(self) -> list[TranscriptForAnalysis]:
         attempted_ids = TranscriptAnalysisRun.transcripts.through.objects.values_list("transcript_id", flat=True)
@@ -209,3 +260,11 @@ def get_failed_analysis_runs() -> list[dict]:
 
 def clear_proposed_updates() -> int:
     return TranscriptAnalysisService().clear_proposed_updates()
+
+
+def approve_proposed_update(proposal_id: int, proposed_value_override: str | None = None) -> ProposedIssueUpdate:
+    return TranscriptAnalysisService().approve_proposed_update(proposal_id, proposed_value_override)
+
+
+def reject_proposed_update(proposal_id: int) -> ProposedIssueUpdate:
+    return TranscriptAnalysisService().reject_proposed_update(proposal_id)

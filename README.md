@@ -47,6 +47,19 @@ For local-only development, you can instead edit the matching values in `config/
 
 To pull Linear issue references, set `LINEAR_API_KEY` in your shell or paste it into `LINEAR_API_KEY` in `config/settings.py`. If no key is configured, ALT PM skips Linear refreshes and continues using any cached issues already in the database.
 
+ALT PM sends transcript analysis prompts to LM Studio by default through its OpenAI-compatible API. The default local values live in `config/settings.py` and can be overridden from the shell:
+
+```text
+ALT_PM_LM_STUDIO_BASE_URL = "http://localhost:1234/v1"
+ALT_PM_LM_STUDIO_API_KEY = "lm-studio"
+ALT_PM_LM_STUDIO_MODEL = "google/gemma-4-e4b"
+ALT_PM_ANALYSIS_TIMEOUT_SECONDS = 300
+```
+
+Constructor arguments inside the LM Studio adapter are mainly for tests and advanced callers. Omitted arguments fall back to Django settings; explicitly passed values, including `None`, are treated as intentional overrides.
+
+Linear refreshes are skipped when `LINEAR_API_KEY` is missing so local development can continue with cached issues. Applying approved updates to Linear still requires a configured key and will report a clear failure if credentials or cached issue data are missing.
+
 ### 4. Prepare and run Django
 
 ```bash

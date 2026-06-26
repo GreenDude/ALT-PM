@@ -1,4 +1,5 @@
 import logging
+import re
 import tempfile
 from pathlib import Path
 
@@ -14,9 +15,11 @@ from django.utils.dateparse import parse_datetime
 
 from analysisadapters.services import (
     analyze_new_transcripts,
+    approve_proposed_update,
     clear_proposed_updates as clear_persisted_proposed_updates,
     get_failed_analysis_runs,
     get_proposed_updates,
+    reject_proposed_update,
 )
 from orgadapters.services import get_cached_issue_references, refresh_issue_cache
 from voiceadapters.domain import TRANSCRIPTION_STATUS_FAILED, TRANSCRIPTION_STATUS_TRANSCRIBED
@@ -164,13 +167,31 @@ def _format_analysis_error(run):
     )
 
     if any(marker in error for marker in validation_error_markers):
+        validation_hint = _analysis_validation_hint(error)
         return (
             f"Transcript analysis failed with {provider} {model}: "
             "The LLM returned a response ALT-PM could not convert into proposed updates. "
-            "Check backend logs for the validation details."
+            f"{validation_hint}"
         )
 
     return f"Transcript analysis failed with {provider} {model}: {error}"
+
+
+def _analysis_validation_hint(error):
+    details = []
+    markers = (
+        ("missing required field(s):", "missing proposal fields"),
+        ("field(s) must be strings:", "non-text proposal fields"),
+        ("field(s) cannot be blank:", "blank proposal fields"),
+    )
+    for marker, label in markers:
+        match = re.search(rf"{re.escape(marker)}\s*([^.;]+)", error)
+        if match:
+            details.append(f"{label}: {match.group(1).strip()}")
+
+    if details:
+        return f"Validation details: {'; '.join(details)}. Check backend logs for the raw response preview."
+    return "Check backend logs for the validation details."
 
 
 def _build_recording_filename(started_at, suffix):
@@ -379,6 +400,41 @@ def clear_proposed_updates(request):
     deleted_count = clear_persisted_proposed_updates()
     request.session["proposed_updates_cleared"] = True
     messages.success(request, f"Proposed issue updates cleared: {deleted_count} stored item(s) deleted.")
+    return redirect(reverse("dashboard:home"))
+
+
+def approve_proposed_update_view(request, proposal_id):
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed."}, status=405)
+
+    override = request.POST.get("proposed_value") if "proposed_value" in request.POST else None
+    try:
+        proposal = approve_proposed_update(proposal_id, override)
+    except Exception as exc:
+        messages.error(request, f"Proposed update approval failed: {exc}")
+        return redirect(reverse("dashboard:home"))
+
+    request.session["proposed_updates_cleared"] = False
+    if proposal.status == "Applied":
+        messages.success(request, f"Applied {proposal.issue_key} update to Linear.")
+    else:
+        apply_result = (proposal.raw_payload or {}).get("apply_result", {})
+        messages.error(request, f"Linear apply failed for {proposal.issue_key}: {apply_result.get('error', 'Unknown error')}")
+    return redirect(reverse("dashboard:home"))
+
+
+def reject_proposed_update_view(request, proposal_id):
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed."}, status=405)
+
+    try:
+        proposal = reject_proposed_update(proposal_id)
+    except Exception as exc:
+        messages.error(request, f"Proposed update rejection failed: {exc}")
+        return redirect(reverse("dashboard:home"))
+
+    request.session["proposed_updates_cleared"] = False
+    messages.success(request, f"Rejected {proposal.issue_key} proposed update.")
     return redirect(reverse("dashboard:home"))
 
 

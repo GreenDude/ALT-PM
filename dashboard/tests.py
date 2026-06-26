@@ -34,15 +34,16 @@ def _analysis_run(status="completed", error=""):
     )
 
 
-def _proposed_update():
+def _proposed_update(update_type="Status update", status="Pending", proposed_value="In Review"):
     return ProposedIssueUpdate.objects.create(
         analysis_run=_analysis_run(),
         issue_key="ALT-101",
-        update_type="Status update",
+        update_type=update_type,
         confidence="High",
         current_value="In Progress",
-        proposed_value="In Review",
+        proposed_value=proposed_value,
         rationale="Transcript says this is ready for review.",
+        status=status,
     )
 
 
@@ -437,6 +438,80 @@ class DashboardViewTests(TestCase):
         self.assertContains(response, "ALT-101")
         self.assertContains(response, "Status update")
         self.assertContains(response, "In Review")
+        self.assertContains(response, "Approve")
+        self.assertContains(response, "Edit before approval")
+        self.assertContains(response, "Reject")
+        self.assertContains(response, "id=\"proposal-modal\"")
+        self.assertContains(response, "dashboard/proposal-modal.js")
+
+    def test_dashboard_unsupported_proposal_type_hides_apply_controls(self):
+        _proposed_update(update_type="title update")
+
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
+            ):
+                response = self.client.get(reverse("dashboard:home"))
+
+        self.assertContains(response, "title update")
+        self.assertContains(response, "Apply not supported yet")
+        self.assertNotContains(response, "proposal-edit-button")
+        self.assertContains(response, "Reject")
+
+    def test_proposal_edit_modal_contains_current_value_and_apply_url(self):
+        proposal = _proposed_update(proposed_value="Done")
+
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
+            ):
+                response = self.client.get(reverse("dashboard:home"))
+
+        self.assertContains(response, f'data-proposed-value="Done"')
+        self.assertContains(response, reverse("dashboard:approve-proposed-update", args=[proposal.id]))
+
+    def test_approve_proposed_update_endpoint_calls_service(self):
+        proposal = _proposed_update()
+        proposal.status = "Applied"
+
+        with (
+            patch("dashboard.views.approve_proposed_update", return_value=proposal) as approve_update,
+            patch("dashboard.views.refresh_issue_cache"),
+            patch("dashboard.views.analyze_new_transcripts", return_value=None),
+        ):
+            response = self.client.post(
+                reverse("dashboard:approve-proposed-update", args=[proposal.id]),
+                {"proposed_value": " Done "},
+                follow=True,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        approve_update.assert_called_once_with(proposal.id, " Done ")
+        self.assertContains(response, "Applied ALT-101 update to Linear.")
+
+    def test_reject_proposed_update_endpoint_marks_rejected(self):
+        proposal = _proposed_update()
+
+        with (
+            patch("dashboard.views.refresh_issue_cache"),
+            patch("dashboard.views.analyze_new_transcripts", return_value=None),
+        ):
+            response = self.client.post(reverse("dashboard:reject-proposed-update", args=[proposal.id]), follow=True)
+
+        proposal.refresh_from_db()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(proposal.status, "Rejected")
+        self.assertContains(response, "Rejected ALT-101 proposed update.")
 
     def test_clear_proposed_updates_deletes_persisted_proposals(self):
         _proposed_update()
@@ -494,4 +569,30 @@ class DashboardViewTests(TestCase):
                 response = self.client.get(reverse("dashboard:home"))
 
         self.assertContains(response, "The LLM returned a response ALT-PM could not convert")
+        self.assertContains(response, "blank proposal fields: rationale")
         self.assertNotContains(response, "field(s) cannot be blank")
+
+    def test_analysis_validation_failure_summarizes_missing_and_non_text_fields(self):
+        _analysis_run(
+            status="failed",
+            error=(
+                "Proposed update validation failed; "
+                "missing required field(s): rationale; "
+                "field(s) must be strings: confidence."
+            ),
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
+            ):
+                response = self.client.get(reverse("dashboard:home"))
+
+        self.assertContains(response, "missing proposal fields: rationale")
+        self.assertContains(response, "non-text proposal fields: confidence")
+        self.assertNotContains(response, "field(s) must be strings")

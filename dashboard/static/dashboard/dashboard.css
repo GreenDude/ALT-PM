@@ -437,6 +437,21 @@ h3 {
     padding: 20px;
 }
 
+.action-row form {
+    margin: 0;
+}
+
+.unsupported-note {
+    display: inline-flex;
+    align-items: center;
+    padding: 11px 16px;
+    border: 1px solid rgba(125, 249, 255, 0.16);
+    border-radius: 999px;
+    color: var(--muted);
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.8rem;
+}
+
 .proposal-body {
     margin: 18px 0 16px;
     align-items: stretch;
@@ -637,6 +652,30 @@ body.modal-open {
     line-height: 1.7;
     scrollbar-color: rgba(125, 249, 255, 0.5) rgba(125, 249, 255, 0.08);
     scrollbar-width: thin;
+}
+
+.proposal-modal-form {
+    display: grid;
+    gap: 14px;
+    padding: 24px;
+}
+
+.proposal-modal-form textarea {
+    width: 100%;
+    resize: vertical;
+    min-height: 140px;
+    border: 1px solid rgba(125, 249, 255, 0.22);
+    border-radius: 18px;
+    background: rgba(11, 16, 32, 0.88);
+    color: var(--text);
+    padding: 14px 16px;
+    font: inherit;
+    line-height: 1.55;
+}
+
+.proposal-modal-form textarea:focus {
+    outline: 2px solid rgba(125, 249, 255, 0.32);
+    outline-offset: 2px;
 }
 
 @media (max-width: 1100px) {

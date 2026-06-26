@@ -120,6 +120,9 @@ class LmStudioAnalysisAdapter:
         self.timeout_seconds = _resolve_config_value(timeout_seconds, settings.ALT_PM_ANALYSIS_TIMEOUT_SECONDS)
 
     def analyze(self, request: AnalysisRequest) -> AnalysisResponse:
+        # Injected clients are caller-owned. Without one, create a short-lived
+        # OpenAI-compatible client for this analysis call; no cleanup hook is
+        # needed because the SDK client is not opened as a context manager here.
         client = self.client or OpenAI(
             base_url=self.base_url,
             api_key=self.api_key,
@@ -157,6 +160,11 @@ class LmStudioAnalysisAdapter:
         return _extract_content_from_sdk_object(completion)
 
     def _parse_proposals(self, raw_response: str) -> list[ProposedIssueUpdateDraft]:
+        """Parse proposals as an all-or-nothing response.
+
+        One invalid proposal fails the entire response so ALT-PM never creates
+        partial or mixed-trust proposal batches from a single LLM call.
+        """
         try:
             payload = json.loads(raw_response)
         except json.JSONDecodeError as exc:
