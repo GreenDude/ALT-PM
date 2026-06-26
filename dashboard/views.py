@@ -12,6 +12,12 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from analysisadapters.services import (
+    analyze_new_transcripts,
+    clear_proposed_updates as clear_persisted_proposed_updates,
+    get_failed_analysis_runs,
+    get_proposed_updates,
+)
 from orgadapters.services import get_cached_issue_references, refresh_issue_cache
 from voiceadapters.domain import TRANSCRIPTION_STATUS_FAILED, TRANSCRIPTION_STATUS_TRANSCRIBED
 from voiceadapters.services import (
@@ -67,53 +73,7 @@ def _proposals(request):
     if _proposed_updates_cleared(request):
         return []
 
-    return [
-        {
-            "issue_key": "ALT-101",
-            "status": "Pending",
-            "update_type": "Status update",
-            "confidence": "High",
-            "current_value": "In Progress",
-            "proposed_value": "In Review",
-            "rationale": "Meeting transcript indicates the Linear adapter is implemented and awaiting human verification.",
-        },
-        {
-            "issue_key": "ALT-118",
-            "status": "Approved",
-            "update_type": "Description update",
-            "confidence": "Medium",
-            "current_value": "Dashboard needs approval controls.",
-            "proposed_value": "Dashboard must support approve, reject, edit, and clear state badges for pending, approved, rejected, applied, and failed updates.",
-            "rationale": "The discussion clarified explicit state handling requirements for the reviewer workflow.",
-        },
-        {
-            "issue_key": "ALT-126",
-            "status": "Rejected",
-            "update_type": "Comment",
-            "confidence": "Low",
-            "current_value": "No comment yet.",
-            "proposed_value": "Switch local transcription from faster-whisper to external API for better speed.",
-            "rationale": "Rejected because the MVP requires local transcription by default and no cloud dependency.",
-        },
-        {
-            "issue_key": "ALT-133",
-            "status": "Applied",
-            "update_type": "Title update",
-            "confidence": "High",
-            "current_value": "Handle long recordings",
-            "proposed_value": "Split recordings longer than 15 minutes into reviewable audio chunks",
-            "rationale": "The title now reflects the final chunking behavior described in the MVP specification.",
-        },
-        {
-            "issue_key": "ALT-145",
-            "status": "Failed",
-            "update_type": "Comment",
-            "confidence": "Medium",
-            "current_value": "Last sync successful.",
-            "proposed_value": "Customer wants transcript and issue diff visible before approval.",
-            "rationale": "Adapter apply call failed because the tracker connection is not configured yet.",
-        },
-    ]
+    return get_proposed_updates()
 
 
 def _format_transcript_status(transcript):
@@ -185,12 +145,12 @@ def _backend_feedback_cleared(request):
     return request.session.get("backend_feedback_cleared", False)
 
 
-def _backend_errors(request, tracker_errors, transcript_errors):
+def _backend_errors(request, tracker_errors, transcript_errors, analysis_errors):
     if _backend_feedback_cleared(request):
         return []
     return [
         "One uploaded clip exceeded the configured limit and was split into two chunks.",
-    ] + tracker_errors + transcript_errors
+    ] + tracker_errors + transcript_errors + analysis_errors
 
 
 def _build_recording_filename(started_at, suffix):
@@ -219,6 +179,27 @@ def _save_uploaded_recording(uploaded_file, target_name=None):
     return True, f"Recording saved to temp: {saved_path}", saved_path
 
 
+def _is_final_fragment(request):
+    return request.POST.get("is_final_fragment", "").lower() in {"1", "true", "yes"}
+
+
+def _run_analysis_if_ready():
+    analysis_run = analyze_new_transcripts()
+    if analysis_run and analysis_run.status == "completed":
+        return {
+            "status": analysis_run.status,
+            "proposals": analysis_run.proposed_updates.count(),
+            "error": "",
+        }
+    if analysis_run:
+        return {
+            "status": analysis_run.status,
+            "proposals": 0,
+            "error": analysis_run.error,
+        }
+    return {"status": "skipped", "proposals": 0, "error": ""}
+
+
 def upload_recording_fragment(request):
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed."}, status=405)
@@ -239,6 +220,10 @@ def upload_recording_fragment(request):
         request.session["generated_transcript_cleared"] = False
     if transcription.status == TRANSCRIPTION_STATUS_TRANSCRIBED and settings.ALT_PM_LINEAR_REFRESH_AFTER_TRANSCRIPT:
         refresh_issue_cache()
+    analysis = {"status": "skipped", "proposals": 0, "error": ""}
+    if transcription.status == TRANSCRIPTION_STATUS_TRANSCRIBED and _is_final_fragment(request):
+        request.session["proposed_updates_cleared"] = False
+        analysis = _run_analysis_if_ready()
     return JsonResponse(
         {
             "message": message,
@@ -251,6 +236,7 @@ def upload_recording_fragment(request):
                 "error": transcription.error,
                 "text_excerpt": transcription.text[:240],
             },
+            "analysis": analysis,
         }
     )
 
@@ -274,6 +260,10 @@ def dashboard_home(request):
                     sync_result = refresh_issue_cache()
                     if not sync_result.succeeded:
                         messages.error(request, f"Linear refresh failed: {sync_result.error}")
+                request.session["proposed_updates_cleared"] = False
+                analysis_run = _run_analysis_if_ready()
+                if analysis_run["status"] == "completed":
+                    messages.success(request, f"Transcript analysis generated {analysis_run['proposals']} proposed update(s).")
             else:
                 messages.error(request, f"Transcript failed: {transcription.error}")
         else:
@@ -292,20 +282,28 @@ def dashboard_home(request):
         f"Transcript failed for {transcript.get('audio_filename')}: {transcript.get('error')}"
         for transcript in get_failed_transcripts()
     ]
+    readiness_analysis = _run_analysis_if_ready()
+    if readiness_analysis["status"] == "completed":
+        request.session["proposed_updates_cleared"] = False
+    analysis_errors = [
+        f"Transcript analysis failed with {run.get('provider')} {run.get('model')}: {run.get('error')}"
+        for run in get_failed_analysis_runs()
+    ]
+    proposals = _proposals(request)
     context = {
         "page_title": "ALT PM Dashboard",
         "workspace_name": "ALT PM MVP Review Queue",
         "summary": {
             "audio_chunks": len(audio_chunks),
             "detected_issues": len(get_cached_issue_references()),
-            "pending_updates": 5,
-            "approval_rate": "60%",
+            "pending_updates": len([proposal for proposal in proposals if proposal.get("status") == "Pending"]),
+            "approval_rate": "0%",
         },
         "audio_chunks": audio_chunks,
         **issue_context,
-        "proposals": _proposals(request),
+        "proposals": proposals,
         "transcript_cards": _transcript_cards(request),
-        "backend_errors": _backend_errors(request, tracker_errors, transcript_errors),
+        "backend_errors": _backend_errors(request, tracker_errors, transcript_errors, analysis_errors),
         "backend_feedback_cleared": _backend_feedback_cleared(request),
         "audio_chunks_cleared": _audio_chunks_cleared(request),
         "generated_transcript_cleared": _generated_transcript_cleared(request),
@@ -361,8 +359,9 @@ def clear_proposed_updates(request):
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed."}, status=405)
 
+    deleted_count = clear_persisted_proposed_updates()
     request.session["proposed_updates_cleared"] = True
-    messages.success(request, "Proposed issue updates cleared from this session view.")
+    messages.success(request, f"Proposed issue updates cleared: {deleted_count} stored item(s) deleted.")
     return redirect(reverse("dashboard:home"))
 
 

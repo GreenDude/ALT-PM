@@ -29,6 +29,7 @@ def _linear_node(identifier="ALT-101", external_id="issue-id"):
         "id": external_id,
         "identifier": identifier,
         "title": "Linear adapter MVP",
+        "description": "Build the Linear adapter.",
         "url": f"https://linear.app/acme/issue/{identifier.lower()}/linear-adapter-mvp",
         "updatedAt": "2026-06-25T10:00:00.000Z",
         "state": {"name": "In Progress"},
@@ -52,6 +53,7 @@ class LinearIssueTrackerAdapterTests(TestCase):
         self.assertEqual(issues[0].identifier, "ALT-101")
         self.assertEqual(issues[0].state, "In Progress")
         self.assertEqual(issues[0].team_key, "ALT")
+        self.assertEqual(issues[0].raw_payload["description"], "Build the Linear adapter.")
         self.assertTrue(issues[0].url.startswith("https://linear.app/"))
 
     def test_paginates_and_respects_max_issues(self):

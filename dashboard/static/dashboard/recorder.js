@@ -98,11 +98,12 @@
         }
     };
 
-    const uploadFragment = async (blob, startedAt) => {
+    const uploadFragment = async (blob, startedAt, isFinalFragment) => {
         const wavBlob = await convertBlobToWav(blob);
         const formData = new FormData();
         formData.append("recording", wavBlob, "fragment.wav");
         formData.append("started_at", startedAt.toISOString());
+        formData.append("is_final_fragment", isFinalFragment ? "true" : "false");
 
         const response = await fetch(uploadUrl, {
             method: "POST",
@@ -176,11 +177,12 @@
         mediaRecorder.addEventListener("stop", async () => {
             const fragmentBlob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" });
             const fragmentStartedAt = currentFragmentStartedAt;
+            const isFinalFragment = isStopping;
             audioChunks = [];
 
             try {
                 if (fragmentBlob.size > 0 && fragmentStartedAt) {
-                    await uploadFragment(fragmentBlob, fragmentStartedAt);
+                    await uploadFragment(fragmentBlob, fragmentStartedAt, isFinalFragment);
                 }
             } catch (error) {
                 console.error(error);

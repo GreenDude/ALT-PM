@@ -8,6 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from analysisadapters.models import ProposedIssueUpdate, TranscriptAnalysisRun
 from orgadapters.models import TrackerIssue
 from voiceadapters.models import Transcript
 
@@ -22,6 +23,29 @@ def _successful_transcription():
     )
 
 
+def _analysis_run(status="completed", error=""):
+    return TranscriptAnalysisRun.objects.create(
+        provider="lm_studio",
+        model="google/gemma-4-e4b",
+        status=status,
+        prompt="prompt",
+        raw_response="[]",
+        error=error,
+    )
+
+
+def _proposed_update():
+    return ProposedIssueUpdate.objects.create(
+        analysis_run=_analysis_run(),
+        issue_key="ALT-101",
+        update_type="Status update",
+        confidence="High",
+        current_value="In Progress",
+        proposed_value="In Review",
+        rationale="Transcript says this is ready for review.",
+    )
+
+
 class DashboardViewTests(TestCase):
     def test_dashboard_home_renders(self):
         with TemporaryDirectory() as temp_dir:
@@ -31,18 +55,19 @@ class DashboardViewTests(TestCase):
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
                 patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
             ):
                 response = self.client.get(reverse("dashboard:home"))
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "ALT PM Dashboard")
-        self.assertContains(response, "Approve")
         self.assertContains(response, "Generated transcript")
         self.assertContains(response, "data-panel-id=\"input-queue\"")
         self.assertContains(response, "id=\"issue-filter-feedback\"")
         self.assertContains(response, "No recordings yet")
         self.assertContains(response, "No transcript yet")
         self.assertContains(response, "No Linear issues cached")
+        self.assertContains(response, "No proposed updates")
         self.assertNotContains(response, "sprint-sync-2026-06-24-part-01.wav")
         self.assertNotContains(response, "Linear adapter MVP")
 
@@ -65,6 +90,7 @@ class DashboardViewTests(TestCase):
                 patch("dashboard.views.get_successful_transcripts", return_value=[]),
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
             ):
                 response = self.client.get(reverse("dashboard:home"))
 
@@ -102,6 +128,7 @@ class DashboardViewTests(TestCase):
                 patch("dashboard.views.get_successful_transcripts", return_value=[]),
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
             ):
                 response = self.client.get(reverse("dashboard:home"), {"issue_state": "In Progress"})
 
@@ -149,6 +176,7 @@ class DashboardViewTests(TestCase):
                 patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
                 patch("dashboard.views.transcribe_audio", return_value=_successful_transcription()),
                 patch("dashboard.views.refresh_issue_cache") as refresh_issue_cache,
+                patch("dashboard.views.analyze_new_transcripts") as analyze_new_transcripts,
             ):
                 response = self.client.post(reverse("dashboard:home"), {"recording": upload}, follow=True)
 
@@ -158,6 +186,7 @@ class DashboardViewTests(TestCase):
             self.assertContains(response, "meeting.wav")
             self.assertTrue((Path(temp_dir) / "meeting.wav").exists())
             refresh_issue_cache.assert_called()
+            self.assertGreaterEqual(analyze_new_transcripts.call_count, 1)
 
     def test_invalid_audio_upload_shows_error(self):
         with TemporaryDirectory() as temp_dir:
@@ -166,6 +195,7 @@ class DashboardViewTests(TestCase):
             with (
                 patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
                 patch("dashboard.views.transcribe_audio") as transcribe_audio,
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
             ):
                 response = self.client.post(reverse("dashboard:home"), {"recording": upload}, follow=True)
 
@@ -180,6 +210,7 @@ class DashboardViewTests(TestCase):
             with (
                 patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
                 patch("dashboard.views.transcribe_audio", return_value=_successful_transcription()),
+                patch("dashboard.views.analyze_new_transcripts") as analyze_new_transcripts,
             ):
                 response = self.client.post(
                     reverse("dashboard:upload-recording-fragment"),
@@ -193,6 +224,46 @@ class DashboardViewTests(TestCase):
             self.assertIn("ALTPM-2026-06-24-09-45.wav", response.json()["filename"])
             self.assertEqual(response.json()["transcription"]["status"], "transcribed")
             self.assertTrue((Path(temp_dir) / response.json()["filename"]).exists())
+            analyze_new_transcripts.assert_not_called()
+
+    def test_final_recording_fragment_triggers_analysis(self):
+        with TemporaryDirectory() as temp_dir:
+            upload = SimpleUploadedFile("fragment.wav", b"RIFFdemoWAVE", content_type="audio/wav")
+
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.transcribe_audio", return_value=_successful_transcription()),
+                patch("dashboard.views.analyze_new_transcripts") as analyze_new_transcripts,
+            ):
+                analyze_new_transcripts.return_value = SimpleNamespace(status="completed", proposed_updates=SimpleNamespace(count=lambda: 1))
+                response = self.client.post(
+                    reverse("dashboard:upload-recording-fragment"),
+                    {
+                        "recording": upload,
+                        "started_at": "2026-06-24T09:45:00+03:00",
+                        "is_final_fragment": "true",
+                    },
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["analysis"]["status"], "completed")
+        analyze_new_transcripts.assert_called_once()
+
+    def test_dashboard_load_triggers_analysis_when_transcripts_are_ready(self):
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts") as analyze_new_transcripts,
+            ):
+                analyze_new_transcripts.return_value = SimpleNamespace(status="completed", proposed_updates=SimpleNamespace(count=lambda: 1))
+                response = self.client.get(reverse("dashboard:home"))
+
+        self.assertEqual(response.status_code, 200)
+        analyze_new_transcripts.assert_called_once()
 
     def test_temp_audio_chunks_ignore_generated_txt_transcripts(self):
         with TemporaryDirectory() as temp_dir:
@@ -205,6 +276,7 @@ class DashboardViewTests(TestCase):
                 patch("dashboard.views.get_transcript_for_audio", return_value=None),
                 patch("dashboard.views.refresh_issue_cache"),
                 patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
             ):
                 response = self.client.get(reverse("dashboard:home"))
 
@@ -222,7 +294,10 @@ class DashboardViewTests(TestCase):
         refresh_issue_cache.assert_called_once()
 
     def test_clear_backend_feedback_hides_feedback_for_session(self):
-        with patch("dashboard.views.refresh_issue_cache") as refresh_issue_cache:
+        with (
+            patch("dashboard.views.refresh_issue_cache") as refresh_issue_cache,
+            patch("dashboard.views.analyze_new_transcripts", return_value=None),
+        ):
             refresh_issue_cache.return_value = SimpleNamespace(succeeded=False, synced_count=0, error="boom")
 
             clear_response = self.client.post(reverse("dashboard:clear-backend-feedback"), follow=True)
@@ -245,6 +320,7 @@ class DashboardViewTests(TestCase):
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
                 patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
             ):
                 initial_response = self.client.get(reverse("dashboard:home"))
                 clear_response = self.client.post(reverse("dashboard:clear-audio-chunks"), follow=True)
@@ -274,6 +350,7 @@ class DashboardViewTests(TestCase):
                     patch("dashboard.views.get_failed_transcripts", return_value=[]),
                     patch("dashboard.views.refresh_issue_cache"),
                     patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                    patch("dashboard.views.analyze_new_transcripts", return_value=None),
                 ):
                     initial_response = self.client.get(reverse("dashboard:home"))
                     clear_response = self.client.post(reverse("dashboard:clear-generated-transcript"), follow=True)
@@ -301,6 +378,7 @@ class DashboardViewTests(TestCase):
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
                 patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
             ):
                 response = self.client.get(reverse("dashboard:home"))
 
@@ -311,7 +389,9 @@ class DashboardViewTests(TestCase):
         self.assertContains(response, "id=\"transcript-modal\"")
         self.assertContains(response, "dashboard/transcript-modal.js")
 
-    def test_clear_proposed_updates_hides_proposals_for_session(self):
+    def test_dashboard_renders_persisted_proposals(self):
+        _proposed_update()
+
         with TemporaryDirectory() as temp_dir:
             with (
                 patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
@@ -319,11 +399,48 @@ class DashboardViewTests(TestCase):
                 patch("dashboard.views.get_failed_transcripts", return_value=[]),
                 patch("dashboard.views.refresh_issue_cache"),
                 patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
+            ):
+                response = self.client.get(reverse("dashboard:home"))
+
+        self.assertContains(response, "ALT-101")
+        self.assertContains(response, "Status update")
+        self.assertContains(response, "In Review")
+
+    def test_clear_proposed_updates_deletes_persisted_proposals(self):
+        _proposed_update()
+
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
             ):
                 initial_response = self.client.get(reverse("dashboard:home"))
                 clear_response = self.client.post(reverse("dashboard:clear-proposed-updates"), follow=True)
 
         self.assertContains(initial_response, "Status update")
         self.assertEqual(clear_response.status_code, 200)
-        self.assertContains(clear_response, "Proposed issue updates have been cleared for this session.")
+        self.assertContains(clear_response, "Proposed issue updates cleared: 1 stored item(s) deleted.")
         self.assertNotContains(clear_response, "Status update")
+        self.assertEqual(ProposedIssueUpdate.objects.count(), 0)
+
+    def test_analysis_failure_appears_in_backend_feedback(self):
+        _analysis_run(status="failed", error="LM Studio is offline")
+
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
+            ):
+                response = self.client.get(reverse("dashboard:home"))
+
+        self.assertContains(response, "Transcript analysis failed")
+        self.assertContains(response, "LM Studio is offline")

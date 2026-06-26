@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'analysisadapters',
     'dashboard',
     'orgadapters',
     'voiceadapters',
@@ -144,6 +145,12 @@ ALT_PM_TRANSCRIPTION_TIMEOUT_SECONDS = 300
 ALT_PM_OPENAI_TRANSCRIPTION_MODEL = os.environ.get("ALT_PM_OPENAI_TRANSCRIPTION_MODEL", "gpt-4o-transcribe")
 ALT_PM_TRANSCRIPTS_DIR = Path(tempfile.gettempdir()) / "alt-pm-transcripts"
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+
+ALT_PM_ANALYSIS_PROVIDER = os.environ.get("ALT_PM_ANALYSIS_PROVIDER", "lm_studio")
+ALT_PM_LM_STUDIO_BASE_URL = os.environ.get("ALT_PM_LM_STUDIO_BASE_URL", "http://localhost:1234/v1")
+ALT_PM_LM_STUDIO_API_KEY = os.environ.get("ALT_PM_LM_STUDIO_API_KEY", "lm-studio")
+ALT_PM_LM_STUDIO_MODEL = os.environ.get("ALT_PM_LM_STUDIO_MODEL", "google/gemma-4-e4b")
+ALT_PM_ANALYSIS_TIMEOUT_SECONDS = int(os.environ.get("ALT_PM_ANALYSIS_TIMEOUT_SECONDS", "300"))
 
 ALT_PM_TRACKER_PROVIDER = os.environ.get("ALT_PM_TRACKER_PROVIDER", "linear")
 # For local development only, paste your Linear API key here instead of exporting it.

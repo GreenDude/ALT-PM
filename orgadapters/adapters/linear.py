@@ -22,6 +22,7 @@ query Issues($first: Int!, $after: String) {
       id
       identifier
       title
+      description
       url
       updatedAt
       state {
