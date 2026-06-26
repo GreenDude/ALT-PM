@@ -1,4 +1,5 @@
 import json
+from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -8,8 +9,8 @@ from django.utils import timezone
 from orgadapters.models import TrackerIssue
 from voiceadapters.models import Transcript
 
-from .adapters.lm_studio import LmStudioAnalysisAdapter
-from .domain import ANALYSIS_STATUS_COMPLETED, ANALYSIS_STATUS_FAILED, AnalysisResponse, ProposedIssueUpdateDraft
+from .adapters.lm_studio import LLMResponseValidationError, LmStudioAnalysisAdapter
+from .domain import ANALYSIS_STATUS_COMPLETED, ANALYSIS_STATUS_FAILED, AnalysisRequest, AnalysisResponse, ProposedIssueUpdateDraft
 from .models import ProposedIssueUpdate, TranscriptAnalysisRun
 from .services import TranscriptAnalysisService
 
@@ -39,6 +40,19 @@ def _proposal():
     )
 
 
+def _proposal_payload(**overrides):
+    payload = {
+        "issue_key": "ALT-101",
+        "update_type": "Status update",
+        "confidence": "High",
+        "current_value": "Todo",
+        "proposed_value": "Done",
+        "rationale": "The transcript says it is done.",
+    }
+    payload.update(overrides)
+    return payload
+
+
 class LmStudioAnalysisAdapterTests(TestCase):
     def test_calls_openai_compatible_chat_completion_with_configured_model(self):
         client = Mock()
@@ -62,8 +76,127 @@ class LmStudioAnalysisAdapterTests(TestCase):
     def test_invalid_json_raises_clear_error(self):
         adapter = LmStudioAnalysisAdapter(client=Mock())
 
-        with self.assertRaisesMessage(ValueError, "valid JSON"):
+        with self.assertRaisesMessage(LLMResponseValidationError, "valid JSON"):
             adapter._parse_proposals("not json")
+
+    def test_successful_json_array_parses_proposals(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+        payload = [_proposal_payload()]
+
+        proposals = adapter._parse_proposals(json.dumps(payload))
+
+        self.assertEqual(proposals[0].issue_key, "ALT-101")
+
+    def test_successful_proposed_updates_wrapper_parses_proposals(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        proposals = adapter._parse_proposals(json.dumps({"proposed_updates": [_proposal_payload()]}))
+
+        self.assertEqual(proposals[0].issue_key, "ALT-101")
+
+    def test_successful_proposals_wrapper_parses_proposals(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        proposals = adapter._parse_proposals(json.dumps({"proposals": [_proposal_payload()]}))
+
+        self.assertEqual(proposals[0].issue_key, "ALT-101")
+
+    def test_extract_content_handles_raw_dict_completion(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+        completion = {"choices": [{"message": {"content": " [] "}}]}
+
+        content = adapter._extract_content(completion)
+
+        self.assertEqual(content, "[]")
+
+    def test_extract_content_handles_openai_object_completion(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+        completion = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=" [] "))])
+
+        content = adapter._extract_content(completion)
+
+        self.assertEqual(content, "[]")
+
+    def test_extract_content_rejects_response_without_choices(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "did not include any choices"):
+            adapter._extract_content({"choices": []})
+
+    def test_extract_content_rejects_dict_choice_without_text_content(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "did not include text content"):
+            adapter._extract_content({"choices": [{"message": {}}]})
+
+    def test_extract_content_rejects_object_choice_without_text_content(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+        completion = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=""))])
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "did not include text content"):
+            adapter._extract_content(completion)
+
+    def test_non_list_root_payload_raises_clear_error(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "JSON array"):
+            adapter._parse_proposals(json.dumps({"unexpected": []}))
+
+    def test_missing_required_proposal_field_raises_clear_error(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "missing required field"):
+            adapter._parse_proposal(
+                {
+                    "issue_key": "ALT-101",
+                    "update_type": "Status update",
+                    "confidence": "High",
+                    "current_value": "Todo",
+                    "proposed_value": "Done",
+                }
+            )
+
+    def test_non_string_proposal_field_raises_clear_error(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "must be strings"):
+            adapter._parse_proposal(
+                {
+                    "issue_key": 101,
+                    "update_type": "Status update",
+                    "confidence": "High",
+                    "current_value": "Todo",
+                    "proposed_value": "Done",
+                    "rationale": "The transcript says it is done.",
+                }
+            )
+
+    def test_blank_required_proposal_field_raises_clear_error(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "cannot be blank"):
+            adapter._parse_proposal(_proposal_payload(proposed_value=""))
+
+    def test_whitespace_only_required_proposal_field_raises_clear_error(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaisesMessage(LLMResponseValidationError, "cannot be blank"):
+            adapter._parse_proposal(_proposal_payload(issue_key=" \n\t "))
+
+    def test_empty_current_value_is_allowed_when_unknown(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        proposal = adapter._parse_proposal(_proposal_payload(current_value=""))
+
+        self.assertEqual(proposal.current_value, "")
+
+
+class AnalysisDomainTests(TestCase):
+    def test_domain_dataclasses_are_frozen(self):
+        request = AnalysisRequest(prompt="Analyze this transcript.")
+
+        with self.assertRaises(FrozenInstanceError):
+            request.prompt = "mutated"
 
 
 class TranscriptAnalysisServiceTests(TestCase):
