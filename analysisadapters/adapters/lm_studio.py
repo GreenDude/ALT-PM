@@ -264,10 +264,27 @@ class LmStudioAnalysisAdapter:
             _log_raw_response_preview(raw_response)
             _raise_validation_error("LM Studio description rewrite must be a JSON object.")
 
-        description = payload.get("description")
-        if not isinstance(description, str) or not description.strip():
+        if "description" not in payload:
             _log_raw_response_preview(raw_response)
-            _raise_validation_error("LM Studio description rewrite must include a non-empty description.")
+            _raise_validation_error(
+                "LM Studio description rewrite validation failed; missing required field: description.",
+                field_errors=["missing required field: description"],
+            )
+
+        description = payload["description"]
+        if not isinstance(description, str):
+            _log_raw_response_preview(raw_response)
+            _raise_validation_error(
+                "LM Studio description rewrite validation failed; description must be text.",
+                field_errors=["description must be text"],
+            )
+
+        if not description.strip():
+            _log_raw_response_preview(raw_response)
+            _raise_validation_error(
+                "LM Studio description rewrite validation failed; description cannot be blank.",
+                field_errors=["description cannot be blank"],
+            )
         return description.strip()
 
     @staticmethod

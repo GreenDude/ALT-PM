@@ -484,11 +484,32 @@ class LmStudioAnalysisAdapterTests(TestCase):
         with self.assertRaisesMessage(LLMResponseValidationError, "JSON object"):
             adapter._parse_description_rewrite(json.dumps(["description"]))
 
+    def test_rewrite_description_rejects_missing_description_with_field_context(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaises(LLMResponseValidationError) as context:
+            adapter._parse_description_rewrite(json.dumps({"summary": "Updated description."}))
+
+        self.assertIn("missing required field", str(context.exception))
+        self.assertEqual(context.exception.field_errors, ["missing required field: description"])
+
+    def test_rewrite_description_rejects_non_text_description_with_field_context(self):
+        adapter = LmStudioAnalysisAdapter(client=Mock())
+
+        with self.assertRaises(LLMResponseValidationError) as context:
+            adapter._parse_description_rewrite(json.dumps({"description": 123}))
+
+        self.assertIn("description must be text", str(context.exception))
+        self.assertEqual(context.exception.field_errors, ["description must be text"])
+
     def test_rewrite_description_rejects_blank_description(self):
         adapter = LmStudioAnalysisAdapter(client=Mock())
 
-        with self.assertRaisesMessage(LLMResponseValidationError, "non-empty description"):
+        with self.assertRaises(LLMResponseValidationError) as context:
             adapter._parse_description_rewrite(json.dumps({"description": "  "}))
+
+        self.assertIn("description cannot be blank", str(context.exception))
+        self.assertEqual(context.exception.field_errors, ["description cannot be blank"])
 
     def test_rewrite_description_connection_error_propagates(self):
         client = Mock()
@@ -969,6 +990,32 @@ class TranscriptAnalysisServiceTests(TestCase):
         proposals = service._explicit_comment_proposals([transcript], service._issue_context())
 
         self.assertEqual(proposals, [])
+
+    def test_deterministic_comments_preserve_description_proposals(self):
+        transcript = _transcript(text="For geo 31 let's add a comment that this should be noted.")
+        _tracker_issue("GEO-31", title="Known issue", state="Backlog")
+        service = TranscriptAnalysisService()
+        description_proposal = ProposedIssueUpdateDraft(
+            issue_key="GEO-31",
+            update_type="description update",
+            confidence="High",
+            current_value="",
+            proposed_value="Add the launch note to the description.",
+            rationale="Transcript requested a description update.",
+            raw_payload={},
+        )
+
+        proposals = service._with_deterministic_comment_proposals(
+            [description_proposal],
+            [transcript],
+            service._issue_context(),
+        )
+
+        self.assertEqual(len(proposals), 2)
+        self.assertEqual(proposals[0], description_proposal)
+        self.assertEqual(proposals[1].issue_key, "GEO-31")
+        self.assertEqual(proposals[1].update_type, "comment")
+        self.assertEqual(proposals[1].proposed_value, "this should be noted")
 
     def test_explicit_comment_extraction_does_not_duplicate_llm_comment_for_same_issue(self):
         _transcript(text="For geo 31 let's add a comment that the issue is mostly resolved.")
