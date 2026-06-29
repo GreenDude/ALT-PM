@@ -105,7 +105,25 @@ class TranscriptionService:
             except OSError as exc:
                 logger.warning("Could not delete transcript sidecar %s: %s", sidecar_path, exc)
 
-        deleted_count += self._delete_successful_sidecars_without_db_record()
+        deleted_count += self._delete_sidecars_without_db_record(TRANSCRIPTION_STATUS_TRANSCRIBED)
+        return deleted_count
+
+    def clear_failed_transcripts(self) -> int:
+        transcripts = list(Transcript.objects.filter(status=TRANSCRIPTION_STATUS_FAILED))
+        sidecar_paths = [
+            Path(transcript.transcript_path)
+            for transcript in transcripts
+            if transcript.transcript_path
+        ]
+        deleted_count, _deleted_by_model = Transcript.objects.filter(status=TRANSCRIPTION_STATUS_FAILED).delete()
+
+        for sidecar_path in sidecar_paths:
+            try:
+                sidecar_path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("Could not delete failed transcript sidecar %s: %s", sidecar_path, exc)
+
+        deleted_count += self._delete_sidecars_without_db_record(TRANSCRIPTION_STATUS_FAILED)
         return deleted_count
 
     def _select_adapter(self):
@@ -163,11 +181,11 @@ class TranscriptionService:
             logger.warning("Could not read transcript sidecar %s: %s", sidecar_path, exc)
             return None
 
-    def _delete_successful_sidecars_without_db_record(self) -> int:
+    def _delete_sidecars_without_db_record(self, status: str) -> int:
         deleted_count = 0
         for sidecar_path in list(self.transcripts_dir.glob("*.transcript.json")):
             transcript = self._read_sidecar(sidecar_path)
-            if not transcript or transcript.get("status") != TRANSCRIPTION_STATUS_TRANSCRIBED:
+            if not transcript or transcript.get("status") != status:
                 continue
             try:
                 sidecar_path.unlink(missing_ok=True)
@@ -257,6 +275,10 @@ def get_successful_transcripts() -> list[dict]:
 
 def clear_successful_transcripts() -> int:
     return TranscriptionService().clear_successful_transcripts()
+
+
+def clear_failed_transcripts() -> int:
+    return TranscriptionService().clear_failed_transcripts()
 
 
 def get_failed_transcripts() -> list[dict]:

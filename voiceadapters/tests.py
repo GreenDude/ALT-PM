@@ -260,3 +260,54 @@ class TranscriptionServiceTests(TestCase):
         self.assertFalse(Transcript.objects.filter(status=TRANSCRIPTION_STATUS_TRANSCRIBED).exists())
         self.assertTrue(Transcript.objects.filter(status=TRANSCRIPTION_STATUS_FAILED).exists())
         self.assertTrue(sidecar_deleted)
+
+    def test_clear_failed_transcripts_deletes_db_records_and_sidecars(self):
+        with TemporaryDirectory() as temp_dir:
+            failed_sidecar_path = Path(temp_dir) / "failed.wav.transcript.json"
+            failed_sidecar_path.write_text(
+                '{"status": "failed", "audio_path": "/tmp/failed.wav", "error": "bad audio"}',
+                encoding="utf-8",
+            )
+            orphan_sidecar_path = Path(temp_dir) / "orphan.wav.transcript.json"
+            orphan_sidecar_path.write_text(
+                '{"status": "failed", "audio_path": "/tmp/orphan.wav", "error": "missing model"}',
+                encoding="utf-8",
+            )
+            successful_sidecar_path = Path(temp_dir) / "audio.wav.transcript.json"
+            successful_sidecar_path.write_text(
+                '{"status": "transcribed", "audio_path": "/tmp/audio.wav", "text": "hello"}',
+                encoding="utf-8",
+            )
+            Transcript.objects.create(
+                audio_filename="failed.wav",
+                audio_path=str(Path(temp_dir) / "failed.wav"),
+                provider="test",
+                status=TRANSCRIPTION_STATUS_FAILED,
+                text="",
+                error="bad audio",
+                transcript_path=str(failed_sidecar_path),
+                metadata={},
+            )
+            Transcript.objects.create(
+                audio_filename="audio.wav",
+                audio_path=str(Path(temp_dir) / "audio.wav"),
+                provider="test",
+                status=TRANSCRIPTION_STATUS_TRANSCRIBED,
+                text="saved transcript",
+                error="",
+                transcript_path=str(successful_sidecar_path),
+                metadata={},
+            )
+            service = TranscriptionService(transcripts_dir=Path(temp_dir))
+
+            deleted_count = service.clear_failed_transcripts()
+            failed_sidecar_deleted = not failed_sidecar_path.exists()
+            orphan_sidecar_deleted = not orphan_sidecar_path.exists()
+            successful_sidecar_kept = successful_sidecar_path.exists()
+
+        self.assertEqual(deleted_count, 2)
+        self.assertFalse(Transcript.objects.filter(status=TRANSCRIPTION_STATUS_FAILED).exists())
+        self.assertTrue(Transcript.objects.filter(status=TRANSCRIPTION_STATUS_TRANSCRIBED).exists())
+        self.assertTrue(failed_sidecar_deleted)
+        self.assertTrue(orphan_sidecar_deleted)
+        self.assertTrue(successful_sidecar_kept)

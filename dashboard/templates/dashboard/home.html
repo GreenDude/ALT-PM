@@ -155,7 +155,7 @@
                     {% for transcript in transcript_cards %}
                         <article class="transcript-line">
                             <div class="transcript-card-header">
-                                <div>
+                                <div class="transcript-card-meta">
                                     <h3>{{ transcript.audio_filename }}</h3>
                                     <div class="transcript-meta">
                                         <span>{{ transcript.provider }}</span>
@@ -199,8 +199,13 @@
                 <div class="panel-body error-list">
                     {% for error in backend_errors %}
                         <article class="error-card">
-                            <strong>Error</strong>
-                            <p>{{ error }}</p>
+                            <div class="feedback-heading">
+                                <strong>Error</strong>
+                                {% if error.timestamp %}
+                                    <span>{{ error.timestamp }}</span>
+                                {% endif %}
+                            </div>
+                            <p>{{ error.message }}</p>
                         </article>
                     {% empty %}
                         <article class="empty-card">
@@ -245,11 +250,11 @@
 
                             <div class="proposal-body">
                                 <div class="value-column">
-                                    <p class="value-label">Current issue value</p>
+                                    <p class="value-label">{{ proposal.current_value_label }}</p>
                                     <div class="value-box">{{ proposal.current_value }}</div>
                                 </div>
                                 <div class="value-column">
-                                    <p class="value-label">Proposed issue value</p>
+                                    <p class="value-label">{{ proposal.proposed_value_label }}</p>
                                     <div class="value-box proposed">{{ proposal.proposed_value }}</div>
                                 </div>
                             </div>
@@ -260,7 +265,7 @@
                                 {% if proposal.can_apply %}
                                     <form action="{% url 'dashboard:approve-proposed-update' proposal.id %}" method="post">
                                         {% csrf_token %}
-                                        <button class="primary-button" type="submit">Approve</button>
+                                        <button class="primary-button" type="submit">{{ proposal.action_label }}</button>
                                     </form>
                                     <button
                                         class="ghost-button proposal-edit-button"
@@ -271,7 +276,7 @@
                                         data-proposed-value="{{ proposal.proposed_value }}"
                                         data-approve-url="{% url 'dashboard:approve-proposed-update' proposal.id %}"
                                     >
-                                        Edit before approval
+                                        {{ proposal.edit_label }}
                                     </button>
                                 {% elif proposal.status == "Pending" %}
                                     <span class="unsupported-note">Apply not supported yet</span>

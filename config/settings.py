@@ -151,6 +151,7 @@ ALT_PM_LM_STUDIO_BASE_URL = os.environ.get("ALT_PM_LM_STUDIO_BASE_URL", "http://
 ALT_PM_LM_STUDIO_API_KEY = os.environ.get("ALT_PM_LM_STUDIO_API_KEY", "lm-studio")
 ALT_PM_LM_STUDIO_MODEL = os.environ.get("ALT_PM_LM_STUDIO_MODEL", "google/gemma-4-e4b")
 ALT_PM_ANALYSIS_TIMEOUT_SECONDS = int(os.environ.get("ALT_PM_ANALYSIS_TIMEOUT_SECONDS", "300"))
+ALT_PM_ANALYSIS_LOG_LEVEL = os.environ.get("ALT_PM_ANALYSIS_LOG_LEVEL", "INFO").upper()
 
 ALT_PM_TRACKER_PROVIDER = os.environ.get("ALT_PM_TRACKER_PROVIDER", "linear")
 # Paste your Linear API key here for local development, or override it with the LINEAR_API_KEY environment variable.
@@ -159,5 +160,22 @@ ALT_PM_LINEAR_ISSUE_PAGE_SIZE = int(os.environ.get("ALT_PM_LINEAR_ISSUE_PAGE_SIZ
 ALT_PM_LINEAR_MAX_ISSUES = int(os.environ.get("ALT_PM_LINEAR_MAX_ISSUES", "250"))
 ALT_PM_LINEAR_REFRESH_ON_DASHBOARD_LOAD = os.environ.get("ALT_PM_LINEAR_REFRESH_ON_DASHBOARD_LOAD", "true").lower() == "true"
 ALT_PM_LINEAR_REFRESH_AFTER_TRANSCRIPT = os.environ.get("ALT_PM_LINEAR_REFRESH_AFTER_TRANSCRIPT", "true").lower() == "true"
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+        },
+    },
+    "loggers": {
+        "analysisadapters": {
+            "handlers": ["console"],
+            "level": ALT_PM_ANALYSIS_LOG_LEVEL,
+            "propagate": False,
+        },
+    },
+}
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'

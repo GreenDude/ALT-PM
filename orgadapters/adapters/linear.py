@@ -10,6 +10,7 @@ from django.conf import settings
 from orgadapters.domain import (
     ISSUE_UPDATE_STATUS_APPLIED,
     ISSUE_UPDATE_STATUS_FAILED,
+    IssueDetails,
     IssueReference,
     IssueUpdateRequest,
     IssueUpdateResult,
@@ -58,6 +59,21 @@ query IssueWorkflowStates($issueId: String!) {
           name
         }
       }
+    }
+  }
+}
+"""
+
+ISSUE_DETAILS_QUERY = """
+query IssueDetails($issueId: String!) {
+  issue(id: $issueId) {
+    id
+    identifier
+    title
+    description
+    url
+    state {
+      name
     }
   }
 }
@@ -153,6 +169,8 @@ class LinearIssueTrackerAdapter:
                 return self._apply_status_update(request)
             if self._is_comment_update(request.update_type):
                 return self._apply_comment_update(request)
+            if self._is_description_update(request.update_type):
+                return self._apply_description_update(request)
             raise ValueError(f"Unsupported Linear update type: {request.update_type}")
         except Exception as exc:
             logger.warning("Linear update failed for %s: %s", request.issue_key, exc)
@@ -205,6 +223,30 @@ class LinearIssueTrackerAdapter:
             raw_payload=node,
         )
 
+    def get_issue_details(self, external_id: str) -> IssueDetails:
+        if not self.api_key:
+            raise ValueError("LINEAR_API_KEY is required to fetch Linear issue details.")
+
+        payload = self._execute_graphql(
+            {
+                "query": ISSUE_DETAILS_QUERY,
+                "variables": {"issueId": external_id},
+            }
+        )
+        issue = payload.get("data", {}).get("issue")
+        if not isinstance(issue, dict):
+            raise ValueError("Linear response did not include issue details.")
+        return IssueDetails(
+            provider=self.provider_name,
+            external_id=issue["id"],
+            identifier=issue["identifier"],
+            title=issue.get("title", ""),
+            description=issue.get("description") or "",
+            url=issue.get("url", ""),
+            state=(issue.get("state") or {}).get("name", ""),
+            raw_payload=issue,
+        )
+
     def _apply_status_update(self, request: IssueUpdateRequest) -> IssueUpdateResult:
         state_id = self._state_id_for_name(request.external_id, request.proposed_value)
         payload = self._execute_graphql(
@@ -213,6 +255,31 @@ class LinearIssueTrackerAdapter:
                 "variables": {
                     "id": request.external_id,
                     "input": {"stateId": state_id},
+                },
+            }
+        )
+        mutation_payload = payload.get("data", {}).get("issueUpdate") or {}
+        if not mutation_payload.get("success"):
+            raise ValueError("Linear issueUpdate did not report success.")
+        return IssueUpdateResult(
+            provider=self.provider_name,
+            issue_key=request.issue_key,
+            update_type=request.update_type,
+            status=ISSUE_UPDATE_STATUS_APPLIED,
+            raw_payload=mutation_payload,
+        )
+
+    def _apply_description_update(self, request: IssueUpdateRequest) -> IssueUpdateResult:
+        description = request.proposed_value.strip()
+        if not description:
+            raise ValueError("Linear description cannot be blank.")
+
+        payload = self._execute_graphql(
+            {
+                "query": ISSUE_UPDATE_MUTATION,
+                "variables": {
+                    "id": request.external_id,
+                    "input": {"description": description},
                 },
             }
         )
@@ -284,3 +351,7 @@ class LinearIssueTrackerAdapter:
     @staticmethod
     def _is_comment_update(update_type: str) -> bool:
         return "comment" in update_type.strip().lower()
+
+    @staticmethod
+    def _is_description_update(update_type: str) -> bool:
+        return "description" in update_type.strip().lower()

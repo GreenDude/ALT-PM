@@ -12,7 +12,13 @@ from openai.types.chat import (
     ChatCompletionUserMessageParam,
 )
 
-from analysisadapters.domain import AnalysisRequest, AnalysisResponse, ProposedIssueUpdateDraft
+from analysisadapters.domain import (
+    AnalysisRequest,
+    AnalysisResponse,
+    DescriptionRewriteRequest,
+    DescriptionRewriteResult,
+    ProposedIssueUpdateDraft,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -143,7 +149,46 @@ class LmStudioAnalysisAdapter:
             temperature=0,
         )
         raw_response = self._extract_content(completion)
+        logger.debug("LM Studio analysis response:\n%s", raw_response)
         return AnalysisResponse(raw_response=raw_response, proposals=self._parse_proposals(raw_response))
+
+    def rewrite_description(self, request: DescriptionRewriteRequest) -> DescriptionRewriteResult:
+        client = self.client or OpenAI(
+            base_url=self.base_url,
+            api_key=self.api_key,
+            timeout=self.timeout_seconds,
+        )
+        prompt = {
+            "task": (
+                "Rewrite the Linear issue description by applying the requested update. "
+                "Preserve useful existing Markdown content. Return JSON only with a non-empty "
+                "description field containing the full updated Markdown description."
+            ),
+            "issue_key": request.issue_key,
+            "current_description": request.current_description,
+            "update_instruction": request.update_instruction,
+            "output_schema": {"description": "Full updated Markdown description"},
+        }
+        system_message: ChatCompletionSystemMessageParam = {
+            "role": "system",
+            "content": "You are ALT-PM. Return JSON only, with no markdown fences.",
+        }
+        user_message: ChatCompletionUserMessageParam = {
+            "role": "user",
+            "content": json.dumps(prompt, indent=2),
+        }
+        messages: list[ChatCompletionMessageParam] = [system_message, user_message]
+        completion = client.chat.completions.create(
+            model=self.model,
+            messages=messages,
+            temperature=0,
+        )
+        raw_response = self._extract_content(completion)
+        logger.debug("LM Studio description rewrite response:\n%s", raw_response)
+        return DescriptionRewriteResult(
+            raw_response=raw_response,
+            description=self._parse_description_rewrite(raw_response),
+        )
 
     @staticmethod
     def _extract_content(completion: CompletionPayload) -> str:
@@ -204,6 +249,26 @@ class LmStudioAnalysisAdapter:
             rationale=payload["rationale"].strip(),
             raw_payload=payload,
         )
+
+    @staticmethod
+    def _parse_description_rewrite(raw_response: str) -> str:
+        try:
+            payload = json.loads(raw_response)
+        except json.JSONDecodeError as exc:
+            message = "LM Studio description rewrite was not valid JSON."
+            logger.warning("LM Studio response validation failed: %s %s", message, exc)
+            _log_raw_response_preview(raw_response)
+            raise LLMResponseValidationError(message) from exc
+
+        if not isinstance(payload, dict):
+            _log_raw_response_preview(raw_response)
+            _raise_validation_error("LM Studio description rewrite must be a JSON object.")
+
+        description = payload.get("description")
+        if not isinstance(description, str) or not description.strip():
+            _log_raw_response_preview(raw_response)
+            _raise_validation_error("LM Studio description rewrite must include a non-empty description.")
+        return description.strip()
 
     @staticmethod
     def _validate_proposal_payload(payload: dict) -> None:
