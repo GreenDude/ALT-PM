@@ -23,6 +23,26 @@ def _successful_transcription():
     )
 
 
+def _failed_transcription(audio_path, error="whisper failed"):
+    Transcript.objects.create(
+        audio_filename=Path(audio_path).name,
+        audio_path=str(audio_path),
+        provider="test",
+        status="failed",
+        text="",
+        error=error,
+        transcript_path="",
+        metadata={},
+    )
+    return SimpleNamespace(
+        status="failed",
+        provider="test",
+        transcript_path=None,
+        error=error,
+        text="",
+    )
+
+
 def _analysis_run(status="completed", error=""):
     return TranscriptAnalysisRun.objects.create(
         provider="lm_studio",
@@ -34,13 +54,13 @@ def _analysis_run(status="completed", error=""):
     )
 
 
-def _proposed_update(update_type="Status update", status="Pending", proposed_value="In Review"):
+def _proposed_update(update_type="Status update", status="Pending", proposed_value="In Review", current_value="In Progress"):
     return ProposedIssueUpdate.objects.create(
         analysis_run=_analysis_run(),
         issue_key="ALT-101",
         update_type=update_type,
         confidence="High",
-        current_value="In Progress",
+        current_value=current_value,
         proposed_value=proposed_value,
         rationale="Transcript says this is ready for review.",
         status=status,
@@ -325,7 +345,19 @@ class DashboardViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Linear refresh failed")
 
-    def test_clear_backend_feedback_hides_feedback_for_session(self):
+    def test_clear_backend_feedback_deletes_persisted_feedback_and_hides_transient_feedback(self):
+        Transcript.objects.create(
+            audio_filename="failed.wav",
+            audio_path="/tmp/failed.wav",
+            provider="test",
+            status="failed",
+            text="",
+            error="bad audio",
+            transcript_path="",
+            metadata={},
+        )
+        _analysis_run(status="failed", error="Connection error.")
+
         with (
             patch("dashboard.views.refresh_issue_cache") as refresh_issue_cache,
             patch("dashboard.views.analyze_new_transcripts", return_value=None),
@@ -336,8 +368,30 @@ class DashboardViewTests(TestCase):
             dashboard_response = self.client.get(reverse("dashboard:home"))
 
         self.assertEqual(clear_response.status_code, 200)
+        self.assertContains(clear_response, "1 failed transcript item(s), 1 failed analysis item(s) deleted")
         self.assertContains(dashboard_response, "Feedback has been cleared for this session.")
         self.assertNotContains(dashboard_response, "Linear refresh failed: boom")
+        self.assertFalse(Transcript.objects.filter(status="failed").exists())
+        self.assertFalse(TranscriptAnalysisRun.objects.filter(status="failed").exists())
+
+    def test_transcription_failure_reappears_in_backend_feedback_after_clear(self):
+        with TemporaryDirectory() as temp_dir:
+            upload = SimpleUploadedFile("meeting.wav", b"RIFFdemoWAVE", content_type="audio/wav")
+
+            def fail_transcription(audio_path):
+                return _failed_transcription(audio_path, error="whisper model missing")
+
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.transcribe_audio", side_effect=fail_transcription),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
+            ):
+                self.client.post(reverse("dashboard:clear-backend-feedback"), follow=True)
+                response = self.client.post(reverse("dashboard:home"), {"recording": upload}, follow=True)
+
+        self.assertContains(response, "Transcript failed for meeting.wav: whisper model missing")
+        self.assertNotContains(response, "Feedback has been cleared for this session.")
 
     def test_clear_audio_chunks_hides_chunks_for_session(self):
         with TemporaryDirectory() as temp_dir:
@@ -463,6 +517,49 @@ class DashboardViewTests(TestCase):
         self.assertNotContains(response, "proposal-edit-button")
         self.assertContains(response, "Reject")
 
+    def test_dashboard_renders_comment_proposal_with_consistent_actions(self):
+        _proposed_update(update_type="comment", current_value="", proposed_value="Please add a launch note.")
+
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
+            ):
+                response = self.client.get(reverse("dashboard:home"))
+
+        self.assertContains(response, "Approve")
+        self.assertContains(response, "Edit before approval")
+        self.assertContains(response, "Proposed issue value")
+        self.assertContains(response, "Please add a launch note.")
+
+    def test_dashboard_renders_description_proposal_with_consistent_actions(self):
+        _proposed_update(
+            update_type="description update",
+            current_value="",
+            proposed_value="Mention that ABC is handled by DC.",
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
+            ):
+                response = self.client.get(reverse("dashboard:home"))
+
+        self.assertContains(response, "Approve")
+        self.assertContains(response, "Edit before approval")
+        self.assertContains(response, "Proposed issue value")
+        self.assertContains(response, "Mention that ABC is handled by DC.")
+        self.assertNotContains(response, "Apply not supported yet")
+
     def test_proposal_edit_modal_contains_current_value_and_apply_url(self):
         proposal = _proposed_update(proposed_value="Done")
 
@@ -498,6 +595,36 @@ class DashboardViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         approve_update.assert_called_once_with(proposal.id, " Done ")
         self.assertContains(response, "Applied ALT-101 update to Linear.")
+
+    def test_approve_comment_proposal_endpoint_reports_comment_added(self):
+        proposal = _proposed_update(update_type="comment", proposed_value="Please add this note.")
+        proposal.status = "Applied"
+
+        with (
+            patch("dashboard.views.approve_proposed_update", return_value=proposal) as approve_update,
+            patch("dashboard.views.refresh_issue_cache"),
+            patch("dashboard.views.analyze_new_transcripts", return_value=None),
+        ):
+            response = self.client.post(reverse("dashboard:approve-proposed-update", args=[proposal.id]), follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        approve_update.assert_called_once_with(proposal.id, None)
+        self.assertContains(response, "Added comment to ALT-101 in Linear.")
+
+    def test_approve_description_proposal_endpoint_reports_description_rewritten(self):
+        proposal = _proposed_update(update_type="description update", proposed_value="Mention ABC ownership.")
+        proposal.status = "Applied"
+
+        with (
+            patch("dashboard.views.approve_proposed_update", return_value=proposal) as approve_update,
+            patch("dashboard.views.refresh_issue_cache"),
+            patch("dashboard.views.analyze_new_transcripts", return_value=None),
+        ):
+            response = self.client.post(reverse("dashboard:approve-proposed-update", args=[proposal.id]), follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        approve_update.assert_called_once_with(proposal.id, None)
+        self.assertContains(response, "Rewrote description for ALT-101 in Linear.")
 
     def test_reject_proposed_update_endpoint_marks_rejected(self):
         proposal = _proposed_update()
@@ -550,6 +677,32 @@ class DashboardViewTests(TestCase):
 
         self.assertContains(response, "Transcript analysis failed")
         self.assertContains(response, "LM Studio is offline")
+
+    def test_analysis_failure_reappears_in_backend_feedback_after_clear(self):
+        failed_analysis = SimpleNamespace(status="failed", error="Connection error.")
+        failed_run = {
+            "provider": "lm_studio",
+            "model": "google/gemma-4-e4b",
+            "error": "Connection error.",
+            "created_at": "2026-06-25T10:15:00",
+        }
+
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=failed_analysis),
+                patch("dashboard.views.get_failed_analysis_runs", return_value=[failed_run]),
+            ):
+                self.client.post(reverse("dashboard:clear-backend-feedback"), follow=True)
+                response = self.client.get(reverse("dashboard:home"))
+
+        self.assertContains(response, "Transcript analysis failed with lm_studio google/gemma-4-e4b: Connection error.")
+        self.assertContains(response, "2026-06-25 10:15")
+        self.assertNotContains(response, "Feedback has been cleared for this session.")
 
     def test_analysis_validation_failure_uses_user_friendly_backend_feedback(self):
         _analysis_run(

@@ -5,7 +5,13 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from orgadapters.adapters.linear import LinearIssueTrackerAdapter
-from orgadapters.domain import ISSUE_UPDATE_STATUS_APPLIED, ISSUE_UPDATE_STATUS_FAILED, IssueReference, IssueUpdateRequest
+from orgadapters.domain import (
+    ISSUE_UPDATE_STATUS_APPLIED,
+    ISSUE_UPDATE_STATUS_FAILED,
+    IssueDetails,
+    IssueReference,
+    IssueUpdateRequest,
+)
 from orgadapters.models import TrackerIssue
 from orgadapters.services import IssueTrackerService
 
@@ -135,6 +141,85 @@ class LinearIssueTrackerAdapterTests(TestCase):
         self.assertEqual(result.status, ISSUE_UPDATE_STATUS_APPLIED)
         self.assertEqual(mutation_payload["variables"]["input"]["issueId"], "issue-id")
         self.assertEqual(mutation_payload["variables"]["input"]["body"], "Looks good")
+
+    def test_fetch_issue_details_returns_current_description(self):
+        adapter = LinearIssueTrackerAdapter(api_key="lin_api_key")
+
+        with patch.object(
+            adapter,
+            "_execute_graphql",
+            return_value={
+                "data": {
+                    "issue": {
+                        "id": "issue-id",
+                        "identifier": "GEO-22",
+                        "title": "Implement voice input",
+                        "description": "Current **Markdown** description.",
+                        "url": "https://linear.app/acme/issue/geo-22",
+                        "state": {"name": "Backlog"},
+                    }
+                }
+            },
+        ) as execute:
+            details = adapter.get_issue_details("issue-id")
+
+        query_payload = execute.call_args.args[0]
+        self.assertEqual(query_payload["variables"]["issueId"], "issue-id")
+        self.assertEqual(details.identifier, "GEO-22")
+        self.assertEqual(details.description, "Current **Markdown** description.")
+        self.assertEqual(details.state, "Backlog")
+
+    def test_fetch_issue_details_missing_api_key_fails_cleanly(self):
+        adapter = LinearIssueTrackerAdapter(api_key="")
+
+        with self.assertRaisesMessage(ValueError, "LINEAR_API_KEY"):
+            adapter.get_issue_details("issue-id")
+
+    def test_fetch_issue_details_missing_issue_fails_cleanly(self):
+        adapter = LinearIssueTrackerAdapter(api_key="lin_api_key")
+
+        with patch.object(adapter, "_execute_graphql", return_value={"data": {"issue": None}}):
+            with self.assertRaisesMessage(ValueError, "issue details"):
+                adapter.get_issue_details("missing-id")
+
+    def test_description_apply_sends_issue_update_description(self):
+        adapter = LinearIssueTrackerAdapter(api_key="lin_api_key")
+
+        with patch.object(
+            adapter,
+            "_execute_graphql",
+            return_value={"data": {"issueUpdate": {"success": True, "issue": {"id": "issue-id"}}}},
+        ) as execute:
+            result = adapter.apply_update(
+                IssueUpdateRequest(
+                    provider="linear",
+                    issue_key="GEO-22",
+                    external_id="issue-id",
+                    update_type="description update",
+                    proposed_value=" Updated **Markdown** description. ",
+                )
+            )
+
+        mutation_payload = execute.call_args.args[0]
+        self.assertEqual(result.status, ISSUE_UPDATE_STATUS_APPLIED)
+        self.assertEqual(mutation_payload["variables"]["id"], "issue-id")
+        self.assertEqual(mutation_payload["variables"]["input"]["description"], "Updated **Markdown** description.")
+
+    def test_description_apply_blank_description_returns_failed_result(self):
+        adapter = LinearIssueTrackerAdapter(api_key="lin_api_key")
+
+        result = adapter.apply_update(
+            IssueUpdateRequest(
+                provider="linear",
+                issue_key="GEO-22",
+                external_id="issue-id",
+                update_type="description update",
+                proposed_value=" ",
+            )
+        )
+
+        self.assertEqual(result.status, ISSUE_UPDATE_STATUS_FAILED)
+        self.assertIn("description cannot be blank", result.error)
 
     def test_apply_missing_api_key_returns_failed_result(self):
         adapter = LinearIssueTrackerAdapter(api_key="")
@@ -302,3 +387,42 @@ class IssueTrackerServiceTests(TestCase):
         self.assertTrue(result.succeeded)
         self.assertEqual(request.external_id, "issue-id")
         self.assertEqual(request.proposed_value, "Done")
+
+    @override_settings(LINEAR_API_KEY="lin_api_key")
+    def test_get_issue_details_resolves_cached_identifier_to_external_id(self):
+        TrackerIssue.objects.create(
+            provider="linear",
+            external_id="issue-id",
+            identifier="GEO-22",
+            title="Implement voice input",
+            url="https://linear.app/acme/issue/geo-22",
+            state="Todo",
+            team_key="GEO",
+            raw_payload={},
+            last_synced_at=timezone.now(),
+        )
+        service = IssueTrackerService(provider="linear")
+
+        with patch.object(service, "_select_adapter") as select_adapter:
+            adapter = Mock()
+            adapter.get_issue_details.return_value = IssueDetails(
+                provider="linear",
+                external_id="issue-id",
+                identifier="GEO-22",
+                title="Implement voice input",
+                description="Fresh Linear description",
+            )
+            select_adapter.return_value = adapter
+            details = service.get_issue_details("GEO-22")
+
+        adapter.get_issue_details.assert_called_once_with("issue-id")
+        self.assertEqual(details.description, "Fresh Linear description")
+
+    def test_get_issue_details_missing_cached_issue_raises_clear_error(self):
+        service = IssueTrackerService(provider="linear")
+
+        with patch.object(service, "_select_adapter") as select_adapter:
+            with self.assertRaisesMessage(ValueError, "Cached issue was not found"):
+                service.get_issue_details("GEO-404")
+
+        select_adapter.assert_not_called()

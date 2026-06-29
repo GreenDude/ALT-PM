@@ -49,3 +49,16 @@ class AnalysisRequest:
 class AnalysisResponse:
     raw_response: str
     proposals: list[ProposedIssueUpdateDraft]
+
+
+@dataclass(frozen=True)
+class DescriptionRewriteRequest:
+    issue_key: str
+    current_description: str
+    update_instruction: str
+
+
+@dataclass(frozen=True)
+class DescriptionRewriteResult:
+    raw_response: str
+    description: str

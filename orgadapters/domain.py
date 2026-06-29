@@ -23,6 +23,18 @@ class IssueReference:
 
 
 @dataclass(frozen=True)
+class IssueDetails:
+    provider: str
+    external_id: str
+    identifier: str
+    title: str
+    description: str
+    url: str = ""
+    state: str = ""
+    raw_payload: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
 class IssueTrackerSyncResult:
     provider: str
     status: str

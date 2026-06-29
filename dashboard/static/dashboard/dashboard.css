@@ -401,14 +401,25 @@ h3 {
 .chunk-meta,
 .proposal-meta,
 .transcript-meta,
-.reference-meta {
+.reference-meta,
+.feedback-heading {
     display: flex;
     gap: 10px;
     align-items: center;
     flex-wrap: wrap;
 }
 
-.transcript-card-header,
+.transcript-line {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) auto minmax(220px, 1.4fr);
+    gap: 16px 24px;
+    align-items: start;
+}
+
+.transcript-card-header {
+    display: contents;
+}
+
 .transcript-modal-header {
     display: flex;
     justify-content: space-between;
@@ -416,12 +427,26 @@ h3 {
     gap: 16px;
 }
 
-.transcript-card-header {
-    margin-bottom: 14px;
+.transcript-card-meta {
+    grid-column: 1;
+    min-width: 0;
+}
+
+.transcript-card-meta h3 {
+    overflow-wrap: anywhere;
 }
 
 .transcript-view-button {
+    grid-column: 2;
+    justify-self: start;
     flex: 0 0 auto;
+}
+
+.transcript-line > p {
+    grid-column: 3;
+    grid-row: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .issue-link {
@@ -596,6 +621,17 @@ button:hover {
     background: rgba(255, 79, 216, 0.06);
 }
 
+.feedback-heading {
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+
+.feedback-heading span {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+}
+
 body.modal-open {
     overflow: hidden;
 }
@@ -692,6 +728,22 @@ body.modal-open {
     }
 }
 
+@media (max-width: 860px) {
+    .transcript-line {
+        grid-template-columns: 1fr;
+    }
+
+    .transcript-card-meta,
+    .transcript-view-button,
+    .transcript-line > p {
+        grid-column: 1;
+    }
+
+    .transcript-line > p {
+        grid-row: auto;
+    }
+}
+
 @media (max-width: 720px) {
     .shell {
         padding: 18px 14px 32px;
@@ -709,8 +761,6 @@ body.modal-open {
     .action-row,
     .chunk-card,
     .reference-card,
-    .transcript-line,
-    .transcript-card-header,
     .transcript-modal-header,
     .input-actions {
         flex-direction: column;

@@ -16,6 +16,7 @@ from django.utils.dateparse import parse_datetime
 from analysisadapters.services import (
     analyze_new_transcripts,
     approve_proposed_update,
+    clear_failed_analysis_runs,
     clear_proposed_updates as clear_persisted_proposed_updates,
     get_failed_analysis_runs,
     get_proposed_updates,
@@ -24,6 +25,7 @@ from analysisadapters.services import (
 from orgadapters.services import get_cached_issue_references, refresh_issue_cache
 from voiceadapters.domain import TRANSCRIPTION_STATUS_FAILED, TRANSCRIPTION_STATUS_TRANSCRIBED
 from voiceadapters.services import (
+    clear_failed_transcripts,
     clear_successful_transcripts,
     get_failed_transcripts,
     get_successful_transcripts,
@@ -148,11 +150,31 @@ def _backend_feedback_cleared(request):
     return request.session.get("backend_feedback_cleared", False)
 
 
+def _format_feedback_timestamp(value):
+    if not value:
+        return timezone.localtime().strftime("%Y-%m-%d %H:%M")
+    if isinstance(value, str):
+        parsed = parse_datetime(value)
+        if parsed is None:
+            return value
+        value = parsed
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, timezone.get_current_timezone())
+    return timezone.localtime(value).strftime("%Y-%m-%d %H:%M")
+
+
+def _backend_feedback_item(message, timestamp=None):
+    return {
+        "message": message,
+        "timestamp": _format_feedback_timestamp(timestamp),
+    }
+
+
 def _backend_errors(request, tracker_errors, transcript_errors, analysis_errors):
     if _backend_feedback_cleared(request):
         return []
     return [
-        "One uploaded clip exceeded the configured limit and was split into two chunks.",
+        _backend_feedback_item("One uploaded clip exceeded the configured limit and was split into two chunks."),
     ] + tracker_errors + transcript_errors + analysis_errors
 
 
@@ -241,6 +263,11 @@ def _run_analysis_if_ready():
     return {"status": "skipped", "proposals": 0, "error": ""}
 
 
+def _show_backend_feedback_for_failed_analysis(request, analysis):
+    if analysis.get("status") == "failed":
+        request.session["backend_feedback_cleared"] = False
+
+
 def upload_recording_fragment(request):
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed."}, status=405)
@@ -259,12 +286,15 @@ def upload_recording_fragment(request):
     transcription = transcribe_audio(saved_path)
     if transcription.status == TRANSCRIPTION_STATUS_TRANSCRIBED:
         request.session["generated_transcript_cleared"] = False
+    if transcription.status == TRANSCRIPTION_STATUS_FAILED:
+        request.session["backend_feedback_cleared"] = False
     if transcription.status == TRANSCRIPTION_STATUS_TRANSCRIBED and settings.ALT_PM_LINEAR_REFRESH_AFTER_TRANSCRIPT:
         refresh_issue_cache()
     analysis = {"status": "skipped", "proposals": 0, "error": ""}
     if transcription.status == TRANSCRIPTION_STATUS_TRANSCRIBED and _is_final_fragment(request):
         request.session["proposed_updates_cleared"] = False
         analysis = _run_analysis_if_ready()
+        _show_backend_feedback_for_failed_analysis(request, analysis)
     return JsonResponse(
         {
             "message": message,
@@ -305,7 +335,10 @@ def dashboard_home(request):
                 analysis_run = _run_analysis_if_ready()
                 if analysis_run["status"] == "completed":
                     messages.success(request, f"Transcript analysis generated {analysis_run['proposals']} proposed update(s).")
+                else:
+                    _show_backend_feedback_for_failed_analysis(request, analysis_run)
             else:
+                request.session["backend_feedback_cleared"] = False
                 messages.error(request, f"Transcript failed: {transcription.error}")
         else:
             messages.error(request, message)
@@ -316,17 +349,25 @@ def dashboard_home(request):
     if settings.ALT_PM_LINEAR_REFRESH_ON_DASHBOARD_LOAD:
         sync_result = refresh_issue_cache()
         if not sync_result.succeeded and not getattr(sync_result, "skipped", False):
-            tracker_errors.append(f"Linear refresh failed: {sync_result.error}")
+            tracker_errors.append(_backend_feedback_item(f"Linear refresh failed: {sync_result.error}"))
     selected_issue_state = request.GET.get("issue_state", "")
     issue_context = _issue_reference_context(selected_issue_state)
     transcript_errors = [
-        f"Transcript failed for {transcript.get('audio_filename')}: {transcript.get('error')}"
+        _backend_feedback_item(
+            f"Transcript failed for {transcript.get('audio_filename')}: {transcript.get('error')}",
+            transcript.get("updated_at") or transcript.get("created_at"),
+        )
         for transcript in get_failed_transcripts()
     ]
     readiness_analysis = _run_analysis_if_ready()
     if readiness_analysis["status"] == "completed":
         request.session["proposed_updates_cleared"] = False
-    analysis_errors = [_format_analysis_error(run) for run in get_failed_analysis_runs()]
+    else:
+        _show_backend_feedback_for_failed_analysis(request, readiness_analysis)
+    analysis_errors = [
+        _backend_feedback_item(_format_analysis_error(run), run.get("created_at"))
+        for run in get_failed_analysis_runs()
+    ]
     proposals = _proposals(request)
     context = {
         "page_title": "ALT PM Dashboard",
@@ -369,8 +410,17 @@ def clear_backend_feedback(request):
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed."}, status=405)
 
+    deleted_transcripts = clear_failed_transcripts()
+    deleted_analysis_runs = clear_failed_analysis_runs()
     request.session["backend_feedback_cleared"] = True
-    messages.success(request, "Backend feedback cleared.")
+    messages.success(
+        request,
+        (
+            "Backend feedback cleared: "
+            f"{deleted_transcripts} failed transcript item(s), "
+            f"{deleted_analysis_runs} failed analysis item(s) deleted."
+        ),
+    )
     return redirect(reverse("dashboard:home"))
 
 
@@ -416,7 +466,13 @@ def approve_proposed_update_view(request, proposal_id):
 
     request.session["proposed_updates_cleared"] = False
     if proposal.status == "Applied":
-        messages.success(request, f"Applied {proposal.issue_key} update to Linear.")
+        update_type = proposal.update_type.strip().lower()
+        if "comment" in update_type:
+            messages.success(request, f"Added comment to {proposal.issue_key} in Linear.")
+        elif "description" in update_type:
+            messages.success(request, f"Rewrote description for {proposal.issue_key} in Linear.")
+        else:
+            messages.success(request, f"Applied {proposal.issue_key} update to Linear.")
     else:
         apply_result = (proposal.raw_payload or {}).get("apply_result", {})
         messages.error(request, f"Linear apply failed for {proposal.issue_key}: {apply_result.get('error', 'Unknown error')}")

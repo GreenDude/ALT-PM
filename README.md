@@ -54,6 +54,13 @@ ALT_PM_LM_STUDIO_BASE_URL = "http://localhost:1234/v1"
 ALT_PM_LM_STUDIO_API_KEY = "lm-studio"
 ALT_PM_LM_STUDIO_MODEL = "google/gemma-4-e4b"
 ALT_PM_ANALYSIS_TIMEOUT_SECONDS = 300
+ALT_PM_ANALYSIS_LOG_LEVEL = "INFO"
+```
+
+To inspect the exact prompt sent to LM Studio and the raw response returned by LM Studio, run Django with analysis debug logging enabled:
+
+```bash
+ALT_PM_ANALYSIS_LOG_LEVEL=DEBUG uv run python manage.py runserver
 ```
 
 Constructor arguments inside the LM Studio adapter are mainly for tests and advanced callers. Omitted arguments fall back to Django settings; explicitly passed values, including `None`, are treated as intentional overrides.

@@ -9,6 +9,7 @@ from .domain import (
     ISSUE_TRACKER_STATUS_SKIPPED,
     ISSUE_TRACKER_STATUS_SUCCESS,
     ISSUE_UPDATE_STATUS_FAILED,
+    IssueDetails,
     IssueReference,
     IssueTrackerSyncResult,
     IssueUpdateRequest,
@@ -72,9 +73,8 @@ class IssueTrackerService:
         ]
 
     def apply_issue_update(self, issue_key: str, update_type: str, proposed_value: str) -> IssueUpdateResult:
-        try:
-            cached_issue = TrackerIssue.objects.get(provider=self.provider, identifier=issue_key)
-        except TrackerIssue.DoesNotExist:
+        cached_issue = self._cached_issue(issue_key)
+        if cached_issue is None:
             return IssueUpdateResult(
                 provider=self.provider,
                 issue_key=issue_key,
@@ -104,6 +104,19 @@ class IssueTrackerService:
                 error=str(exc),
             )
 
+    def get_issue_details(self, issue_key: str) -> IssueDetails:
+        cached_issue = self._cached_issue(issue_key)
+        if cached_issue is None:
+            raise ValueError(f"Cached issue was not found for {issue_key}. Refresh Linear and try again.")
+        adapter = self._select_adapter()
+        return adapter.get_issue_details(cached_issue.external_id)
+
+    def _cached_issue(self, issue_key: str) -> TrackerIssue | None:
+        try:
+            return TrackerIssue.objects.get(provider=self.provider, identifier=issue_key)
+        except TrackerIssue.DoesNotExist:
+            return None
+
     def _select_adapter(self):
         if self.provider == TRACKER_PROVIDER_LINEAR:
             return LinearIssueTrackerAdapter()
@@ -120,3 +133,7 @@ def get_cached_issue_references() -> list[IssueReference]:
 
 def apply_issue_update(issue_key: str, update_type: str, proposed_value: str) -> IssueUpdateResult:
     return IssueTrackerService().apply_issue_update(issue_key, update_type, proposed_value)
+
+
+def get_issue_details(issue_key: str) -> IssueDetails:
+    return IssueTrackerService().get_issue_details(issue_key)
