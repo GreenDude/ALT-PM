@@ -1,0 +1,21 @@
+import os
+from unittest import TestCase
+from unittest.mock import patch
+
+import config.settings as project_settings
+
+
+class OidcSettingsTests(TestCase):
+    def test_discovery_url_is_joined_from_issuer(self):
+        self.assertEqual(
+            project_settings._discovery_url_for_issuer("https://identity.example.com/"),
+            "https://identity.example.com/.well-known/openid-configuration",
+        )
+
+    def test_oidc_env_vars_are_required_when_debug_is_false(self):
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(project_settings, "DEBUG", False),
+            self.assertRaisesRegex(RuntimeError, "OIDC_ISSUER must be configured"),
+        ):
+            project_settings._required_setting("OIDC_ISSUER", "http://localhost:8900")

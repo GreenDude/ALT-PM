@@ -55,6 +55,8 @@ uv run python manage.py runserver localhost:8000
 
 ALT-Identity is expected at `http://localhost:8900` by default. If your ALT-Identity discovery document is served from another URL, set `OIDC_DISCOVERY_URL` to that exact endpoint. Keep `OIDC_ISSUER` set to the issuer value contained in ALT-Identity's `id_token`, which is `http://localhost:8900` for the default local provider.
 
+The root page at `/` is a public entry point that shows login or session actions; authenticated project work lives under `/dashboard/`. For any non-debug deployment, set `OIDC_ISSUER`, `OIDC_DISCOVERY_URL`, `OIDC_CLIENT_ID`, and `OIDC_REDIRECT_URI` explicitly. The localhost defaults are development-only and intentionally fail fast when `DEBUG=False`.
+
 ALT PM sends transcript analysis prompts to LM Studio by default through its OpenAI-compatible API. The default local values live in `config/settings.py` and can be overridden from the shell:
 
 ```text

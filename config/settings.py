@@ -15,6 +15,7 @@ import shlex
 import shutil
 import tempfile
 from pathlib import Path
+from urllib.parse import urljoin
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -129,10 +130,23 @@ SESSION_COOKIE_NAME = "alt_pm_sessionid"
 
 ALT_PM_RECORDING_FRAGMENT_SECONDS = 900
 
-OIDC_ISSUER = os.environ.get("OIDC_ISSUER", "http://localhost:8900")
-OIDC_DISCOVERY_URL = os.environ.get("OIDC_DISCOVERY_URL", f"{OIDC_ISSUER.rstrip('/')}/.well-known/openid-configuration")
-OIDC_CLIENT_ID = os.environ.get("OIDC_CLIENT_ID", "alt-pm")
-OIDC_REDIRECT_URI = os.environ.get("OIDC_REDIRECT_URI", "http://localhost:8000/auth/callback")
+def _required_setting(name, default=""):
+    value = os.environ.get(name, default if DEBUG else "")
+    if not DEBUG and not value:
+        raise RuntimeError(f"{name} must be configured when DEBUG is False.")
+    return value
+
+
+def _discovery_url_for_issuer(issuer):
+    return urljoin(f"{issuer.rstrip('/')}/", ".well-known/openid-configuration")
+
+
+OIDC_ISSUER = _required_setting("OIDC_ISSUER", "http://localhost:8900")
+OIDC_DISCOVERY_URL = os.environ.get("OIDC_DISCOVERY_URL") or _discovery_url_for_issuer(OIDC_ISSUER)
+if not DEBUG and not os.environ.get("OIDC_DISCOVERY_URL"):
+    raise RuntimeError("OIDC_DISCOVERY_URL must be configured when DEBUG is False.")
+OIDC_CLIENT_ID = _required_setting("OIDC_CLIENT_ID", "alt-pm")
+OIDC_REDIRECT_URI = _required_setting("OIDC_REDIRECT_URI", "http://localhost:8000/auth/callback")
 OIDC_PROVIDER_SESSION_COOKIE_NAME = os.environ.get("OIDC_PROVIDER_SESSION_COOKIE_NAME", "alt_identity_sessionid")
 OIDC_SCOPE = os.environ.get("OIDC_SCOPE", "openid profile")
 
