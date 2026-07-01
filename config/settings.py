@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'analysisadapters',
     'dashboard',
+    'oidcauth',
     'orgadapters',
     'voiceadapters',
 ]
@@ -124,7 +125,16 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 
+SESSION_COOKIE_NAME = "alt_pm_sessionid"
+
 ALT_PM_RECORDING_FRAGMENT_SECONDS = 900
+
+OIDC_ISSUER = os.environ.get("OIDC_ISSUER", "http://localhost:8900")
+OIDC_DISCOVERY_URL = os.environ.get("OIDC_DISCOVERY_URL", f"{OIDC_ISSUER.rstrip('/')}/.well-known/openid-configuration")
+OIDC_CLIENT_ID = os.environ.get("OIDC_CLIENT_ID", "alt-pm")
+OIDC_REDIRECT_URI = os.environ.get("OIDC_REDIRECT_URI", "http://localhost:8000/auth/callback")
+OIDC_PROVIDER_SESSION_COOKIE_NAME = os.environ.get("OIDC_PROVIDER_SESSION_COOKIE_NAME", "alt_identity_sessionid")
+OIDC_SCOPE = os.environ.get("OIDC_SCOPE", "openid profile")
 
 ALT_PM_TRANSCRIPTION_PROVIDER = os.environ.get("ALT_PM_TRANSCRIPTION_PROVIDER", "command")
 LOCAL_WHISPER_CLI_PATH = shutil.which("whisper-cli") or ""

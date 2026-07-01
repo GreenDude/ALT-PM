@@ -39,7 +39,14 @@
                 </p>
             </div>
             <div class="hero-panel">
-                <p class="panel-label">Workflow guardrails</p>
+                <div class="panel-head">
+                    <div>
+                        <p class="panel-label">Workflow guardrails</p>
+                    </div>
+                    <form action="{% url 'oidcauth:logout' %}" method="get">
+                        <button class="ghost-button" type="submit">Log out</button>
+                    </form>
+                </div>
                 <ul class="hero-rules">
                     <li>No automatic issue updates</li>
                     <li>Local transcription by default</li>

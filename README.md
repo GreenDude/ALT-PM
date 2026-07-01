@@ -47,6 +47,14 @@ For local-only development, you can instead edit the matching values in `config/
 
 To pull Linear issue references, set `LINEAR_API_KEY` in your shell or paste it into `LINEAR_API_KEY` in `config/settings.py`. If no key is configured, ALT PM skips Linear refreshes and continues using any cached issues already in the database.
 
+ALT PM uses ALT-Identity for local OpenID Connect authentication. The registered local redirect URI is `http://localhost:8000/auth/callback`, so open ALT PM at `http://localhost:8000`, not `http://127.0.0.1:8000`, when using the default client:
+
+```bash
+uv run python manage.py runserver localhost:8000
+```
+
+ALT-Identity is expected at `http://localhost:8900` by default. If your ALT-Identity discovery document is served from another URL, set `OIDC_DISCOVERY_URL` to that exact endpoint. Keep `OIDC_ISSUER` set to the issuer value contained in ALT-Identity's `id_token`, which is `http://localhost:8900` for the default local provider.
+
 ALT PM sends transcript analysis prompts to LM Studio by default through its OpenAI-compatible API. The default local values live in `config/settings.py` and can be overridden from the shell:
 
 ```text
