@@ -27,3 +27,25 @@ class OidcSettingsTests(TestCase):
             self.assertRaisesRegex(project_settings.ConfigurationError, "OIDC_ISSUER must be configured"),
         ):
             project_settings._required_setting("OIDC_ISSUER", "http://localhost:8900")
+
+    def test_oidc_env_vars_treat_blank_values_as_missing_when_debug_is_false(self):
+        with (
+            patch.dict(os.environ, {"OIDC_ISSUER": "   "}, clear=True),
+            patch.object(project_settings, "DEBUG", False),
+            self.assertRaisesRegex(project_settings.ConfigurationError, "OIDC_ISSUER must be configured"),
+        ):
+            project_settings._required_setting("OIDC_ISSUER", "http://localhost:8900")
+
+    def test_required_setting_uses_default_only_when_debug_is_true(self):
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(project_settings, "DEBUG", True),
+        ):
+            self.assertEqual(project_settings._required_setting("OIDC_ISSUER", "http://localhost:8900"), "http://localhost:8900")
+
+    def test_required_setting_uses_environment_value_when_debug_is_false(self):
+        with (
+            patch.dict(os.environ, {"OIDC_ISSUER": "https://identity.example.com"}, clear=True),
+            patch.object(project_settings, "DEBUG", False),
+        ):
+            self.assertEqual(project_settings._required_setting("OIDC_ISSUER", "http://localhost:8900"), "https://identity.example.com")

@@ -136,8 +136,9 @@ class ConfigurationError(RuntimeError):
 
 
 def _required_setting(name, default=""):
-    value = os.environ.get(name, default if DEBUG else "")
-    if not DEBUG and not value:
+    raw_value = os.environ.get(name)
+    value = raw_value if raw_value is not None else default if DEBUG else ""
+    if not DEBUG and not (raw_value or "").strip():
         raise ConfigurationError(f"{name} must be configured when DEBUG is False.")
     return value
 
