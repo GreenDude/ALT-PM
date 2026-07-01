@@ -12,10 +12,18 @@ class OidcSettingsTests(TestCase):
             "https://identity.example.com/.well-known/openid-configuration",
         )
 
+    def test_discovery_url_requires_absolute_issuer(self):
+        with self.assertRaisesRegex(project_settings.ConfigurationError, "absolute URL"):
+            project_settings._discovery_url_for_issuer("identity.example.com")
+
+    def test_discovery_url_requires_non_empty_issuer(self):
+        with self.assertRaisesRegex(project_settings.ConfigurationError, "absolute URL"):
+            project_settings._discovery_url_for_issuer("")
+
     def test_oidc_env_vars_are_required_when_debug_is_false(self):
         with (
             patch.dict(os.environ, {}, clear=True),
             patch.object(project_settings, "DEBUG", False),
-            self.assertRaisesRegex(RuntimeError, "OIDC_ISSUER must be configured"),
+            self.assertRaisesRegex(project_settings.ConfigurationError, "OIDC_ISSUER must be configured"),
         ):
             project_settings._required_setting("OIDC_ISSUER", "http://localhost:8900")

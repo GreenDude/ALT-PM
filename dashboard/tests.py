@@ -133,6 +133,30 @@ class DashboardViewTests(TestCase):
         self.assertNotIn(ACCESS_TOKEN_SESSION_KEY, session)
         self.assertNotIn(USER_PROFILE_SESSION_KEY, session)
 
+    def test_dashboard_redirects_to_login_when_access_token_is_missing(self):
+        session = self.client.session
+        session.pop(ACCESS_TOKEN_SESSION_KEY, None)
+        session.save()
+
+        response = self.client.get(reverse("dashboard:home"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], reverse("oidcauth:login"))
+
+    def test_dashboard_redirects_to_login_when_userinfo_subject_is_missing(self):
+        session = self.client.session
+        session[ACCESS_TOKEN_SESSION_KEY] = "token-with-bad-profile"
+        session.save()
+        self.userinfo_mock.return_value = {"preferred_username": "demo"}
+
+        response = self.client.get(reverse("dashboard:home"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], reverse("oidcauth:login"))
+        session = self.client.session
+        self.assertNotIn(ACCESS_TOKEN_SESSION_KEY, session)
+        self.assertNotIn(USER_PROFILE_SESSION_KEY, session)
+
     @override_settings(
         OIDC_ISSUER="http://localhost:8900",
         OIDC_PROVIDER_SESSION_COOKIE_NAME="alt_identity_sessionid",

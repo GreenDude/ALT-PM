@@ -38,6 +38,12 @@ def _provider_session_cookie_present(request):
     return bool(request.COOKIES.get(oidc.provider_session_cookie_name))
 
 
+def _validate_user_profile(profile):
+    if not isinstance(profile, dict) or not profile.get("sub"):
+        raise InvalidUserInfoError("UserInfo response did not include required subject.")
+    return profile
+
+
 def require_oidc_auth(view_func):
     @wraps(view_func)
     def wrapped(request, *args, **kwargs):
@@ -56,7 +62,7 @@ def require_oidc_auth(view_func):
             if _provider_session_cookie_required(request, discovery) and not _provider_session_cookie_present(request):
                 clear_auth_session(request.session)
                 return redirect(reverse("oidcauth:login"))
-            request.session[USER_PROFILE_SESSION_KEY] = fetch_user_profile(discovery, access_token)
+            request.session[USER_PROFILE_SESSION_KEY] = _validate_user_profile(fetch_user_profile(discovery, access_token))
         except (InvalidUserInfoError, OidcError):
             clear_auth_session(request.session)
             return redirect(reverse("oidcauth:login"))
