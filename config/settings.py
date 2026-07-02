@@ -141,7 +141,7 @@ class ConfigurationError(RuntimeError):
 
 
 def _required_setting(name, default=""):
-    """Allow development defaults, but require explicit OIDC config outside DEBUG."""
+    """Read string settings from env; allow defaults only during development."""
     raw_value = os.environ.get(name)
     value = raw_value if raw_value is not None else default if DEBUG else ""
     if not DEBUG and not (raw_value or "").strip():
@@ -158,7 +158,7 @@ def _discovery_url_for_issuer(issuer):
 
 
 def _oidc_discovery_url(issuer):
-    """Return the discovery URL and whether it came from env or issuer fallback."""
+    """Return discovery URL source, deriving from issuer only for local defaults."""
     raw_value = os.environ.get("OIDC_DISCOVERY_URL")
     if raw_value and raw_value.strip():
         logger.info("Using OIDC discovery URL from OIDC_DISCOVERY_URL.")
@@ -166,6 +166,8 @@ def _oidc_discovery_url(issuer):
     if not DEBUG:
         raise ConfigurationError("OIDC_DISCOVERY_URL must be configured when DEBUG is False.")
 
+    # Development uses ALT-Identity's conventional discovery path to keep local
+    # setup small. Production must provide OIDC_DISCOVERY_URL explicitly above.
     discovery_url = _discovery_url_for_issuer(issuer)
     logger.info("Using OIDC discovery URL derived from OIDC_ISSUER: %s", discovery_url)
     return discovery_url, "issuer"

@@ -44,6 +44,14 @@ class OidcSettingsTests(TestCase):
         self.assertEqual(source, "issuer")
         self.assertIn("derived from OIDC_ISSUER", logs.output[0])
 
+    def test_oidc_discovery_url_rejects_invalid_issuer_when_deriving(self):
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(project_settings, "DEBUG", True),
+            self.assertRaisesRegex(project_settings.ConfigurationError, "absolute URL"),
+        ):
+            project_settings._oidc_discovery_url("identity.example.com")
+
     def test_oidc_discovery_url_requires_env_when_debug_is_false(self):
         with (
             patch.dict(os.environ, {}, clear=True),
