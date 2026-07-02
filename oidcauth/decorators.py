@@ -1,3 +1,10 @@
+"""Authentication guard for all dashboard views.
+
+The guard intentionally revalidates each protected request against UserInfo.
+ALT-Identity access tokens are opaque, so local JWT parsing would not prove that
+the provider still accepts the token or that the user is still logged in.
+"""
+
 from functools import wraps
 from urllib.parse import urlparse
 
@@ -22,6 +29,7 @@ def _request_hostname(request):
 
 
 def _local_host_alias_mismatch(request, discovery):
+    """Fail closed when local cookie hosts would make logout detection unreliable."""
     issuer_hostname = urlparse(discovery.get("issuer", "")).hostname
     request_hostname = _request_hostname(request)
     local_aliases = {"localhost", "127.0.0.1"}
@@ -29,6 +37,7 @@ def _local_host_alias_mismatch(request, discovery):
 
 
 def _provider_session_cookie_required(request, discovery):
+    """Only check the provider cookie when browser cookie scope makes it visible."""
     issuer_hostname = urlparse(discovery.get("issuer", "")).hostname
     return bool(issuer_hostname and issuer_hostname == _request_hostname(request))
 
@@ -45,6 +54,7 @@ def _validate_user_profile(profile):
 
 
 def _wants_json(request):
+    """Dashboard JavaScript expects JSON 401s; normal navigation expects redirects."""
     return request.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in request.headers.get("Accept", "")
 
 

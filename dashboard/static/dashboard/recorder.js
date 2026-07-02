@@ -57,6 +57,8 @@
         window.location.href = loginUrl || "/auth/login/";
     };
 
+    // Check auth before browser side effects: microphone prompts and file picker
+    // dialogs should not open after the ALT-Identity session has ended.
     const ensureAuthenticated = async () => {
         const response = await fetch(authCheckUrl, {
             headers: {

@@ -269,6 +269,7 @@ def _show_backend_feedback_for_failed_analysis(request, analysis):
 
 
 def auth_check(request):
+    """Cheap authenticated endpoint used before browser-only side effects."""
     response = JsonResponse({"authenticated": True})
     response["Cache-Control"] = "no-store"
     return response

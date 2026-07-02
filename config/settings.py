@@ -126,6 +126,8 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 
+# Keep ALT-PM's session cookie distinct from ALT-Identity's cookie so the
+# callback state and provider login state cannot overwrite each other locally.
 SESSION_COOKIE_NAME = "alt_pm_sessionid"
 
 ALT_PM_RECORDING_FRAGMENT_SECONDS = 900
@@ -136,6 +138,7 @@ class ConfigurationError(RuntimeError):
 
 
 def _required_setting(name, default=""):
+    """Allow development defaults, but require explicit OIDC config outside DEBUG."""
     raw_value = os.environ.get(name)
     value = raw_value if raw_value is not None else default if DEBUG else ""
     if not DEBUG and not (raw_value or "").strip():
@@ -144,12 +147,15 @@ def _required_setting(name, default=""):
 
 
 def _discovery_url_for_issuer(issuer):
+    """Build the standard discovery URL from a validated absolute issuer URL."""
     parsed = urlparse(issuer)
     if not parsed.scheme or not parsed.netloc:
         raise ConfigurationError("OIDC_ISSUER must be an absolute URL with scheme and host.")
     return urljoin(f"{issuer.rstrip('/')}/", ".well-known/openid-configuration")
 
 
+# Local defaults match ALT-Identity's development registration. Non-debug
+# environments must set these explicitly so production never trusts localhost.
 OIDC_ISSUER = _required_setting("OIDC_ISSUER", "http://localhost:8900")
 OIDC_DISCOVERY_URL = os.environ.get("OIDC_DISCOVERY_URL") or _discovery_url_for_issuer(OIDC_ISSUER)
 if not DEBUG and not os.environ.get("OIDC_DISCOVERY_URL"):

@@ -1,5 +1,7 @@
 # ALT-PM
 
+See [docs/project-overview.md](docs/project-overview.md) for the project architecture, request flow, provider boundaries, and test map.
+
 ## Run locally with Whisper transcription
 
 ALT PM records audio in the browser, saves WAV fragments locally, and transcribes them with a configurable local command by default.
@@ -57,6 +59,8 @@ ALT-Identity is expected at `http://localhost:8900` by default. If your ALT-Iden
 
 The root page at `/` is a public entry point that shows login or session actions; authenticated project work lives under `/dashboard/`. For any non-debug deployment, set `OIDC_ISSUER`, `OIDC_DISCOVERY_URL`, `OIDC_CLIENT_ID`, and `OIDC_REDIRECT_URI` explicitly. The localhost defaults are development-only and intentionally fail fast when `DEBUG=False` so a deployed app cannot silently trust a local issuer, callback URL, or client registration.
 
+See [docs/authentication.md](docs/authentication.md) for the full ALT-Identity flow, session-cookie rules, protected route behavior, and troubleshooting notes.
+
 ALT PM sends transcript analysis prompts to LM Studio by default through its OpenAI-compatible API. The default local values live in `config/settings.py` and can be overridden from the shell:
 
 ```text
@@ -81,13 +85,13 @@ Linear refreshes are skipped when `LINEAR_API_KEY` is missing so local developme
 
 ```bash
 uv run python manage.py migrate
-uv run python manage.py runserver
+uv run python manage.py runserver localhost:8000
 ```
 
 Open the dashboard at:
 
 ```text
-http://127.0.0.1:8000/dashboard/
+http://localhost:8000/dashboard/
 ```
 
 ### Optional: OpenAI transcription mode

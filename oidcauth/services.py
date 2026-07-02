@@ -1,3 +1,10 @@
+"""OpenID Connect helpers for ALT-Identity.
+
+ALT-Identity uses opaque access tokens and RS256-signed id tokens. This module
+therefore treats UserInfo as the access-token authority and validates only the
+id token locally with discovery metadata plus JWKS.
+"""
+
 import base64
 import hashlib
 import json
@@ -189,6 +196,7 @@ def _find_jwk(jwks: dict[str, Any], header: dict[str, Any]) -> dict[str, Any]:
 
 
 def _verify_rs256_signature(jwk: dict[str, Any], signed_data: bytes, signature: bytes) -> bool:
+    """Verify RSASSA-PKCS1-v1_5 with SHA-256 using only the standard library."""
     try:
         n = int.from_bytes(_base64url_decode(jwk["n"]), "big")
         e = int.from_bytes(_base64url_decode(jwk["e"]), "big")
@@ -251,6 +259,7 @@ def fetch_user_profile(discovery: dict[str, Any], access_token: str) -> dict[str
 
 
 def clear_auth_session(session) -> None:
+    """Remove both in-progress login material and established OIDC credentials."""
     for key in (
         OIDC_STATE_SESSION_KEY,
         OIDC_NONCE_SESSION_KEY,

@@ -1,3 +1,10 @@
+"""Transcript analysis orchestration.
+
+This service converts transcripts plus cached tracker context into model prompts,
+validates provider responses into proposed updates, and applies approved changes
+through the issue-tracker service.
+"""
+
 import json
 import logging
 import re

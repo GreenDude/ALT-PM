@@ -1,3 +1,5 @@
+"""OIDC entry points for public home, login, callback, and local logout."""
+
 import logging
 from urllib.parse import urlparse
 
@@ -31,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 def _canonical_login_redirect(request):
+    """Keep the login host aligned with the registered callback URI."""
     redirect_uri = get_oidc_settings().redirect_uri
     parsed_redirect_uri = urlparse(redirect_uri)
     if request.get_host() == parsed_redirect_uri.netloc:
@@ -73,6 +76,8 @@ def login(request):
     request.session[OIDC_NONCE_SESSION_KEY] = nonce
     request.session[OIDC_CODE_VERIFIER_SESSION_KEY] = code_verifier
     request.session.modified = True
+    # The browser immediately leaves ALT-PM for ALT-Identity, so persist the
+    # state/nonce/verifier before the redirect response is returned.
     request.session.save()
 
     redirect_url = build_authorization_url(
@@ -113,6 +118,8 @@ def callback(request):
     logger.debug("Handling OIDC callback: %s", callback_context)
     if not code:
         return HttpResponseBadRequest("Missing authorization code.")
+    # State is the CSRF binding between the login request and callback. A miss
+    # here means the browser did not return with the same ALT-PM session.
     if not returned_state or not expected_state or returned_state != expected_state:
         logger.warning("Invalid OIDC state: %s", callback_context)
         clear_auth_session(request.session)

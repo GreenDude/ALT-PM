@@ -1,3 +1,9 @@
+"""Transcription orchestration for uploaded and recorded audio.
+
+The service chooses a provider adapter, persists a database record, and writes a
+sidecar JSON file so local transcript output survives normal development churn.
+"""
+
 import hashlib
 import json
 import logging
