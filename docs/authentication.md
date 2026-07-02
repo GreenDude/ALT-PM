@@ -14,6 +14,23 @@ Redirect URI: http://localhost:8000/auth/callback
 
 Do not mix `localhost` and `127.0.0.1` for this flow. Browser cookies are scoped by host, and ALT-PM intentionally treats `localhost` and `127.0.0.1` as different hosts so a local logout can be detected reliably.
 
+```mermaid
+sequenceDiagram
+    participant Browser
+    participant PM as "ALT-PM localhost:8000"
+    participant ID as "ALT-Identity localhost:8900"
+
+    Browser->>PM: GET /auth/login/
+    PM->>PM: Save state, nonce, PKCE verifier in alt_pm_sessionid
+    PM-->>Browser: Redirect to /auth/authorize
+    Browser->>ID: Authorize with state and PKCE challenge
+    ID-->>Browser: Redirect to /auth/callback?code=...&state=...
+    Browser->>PM: GET /auth/callback with alt_pm_sessionid
+    PM->>ID: Exchange code with original PKCE verifier
+    PM->>ID: Fetch UserInfo with opaque access token
+    PM-->>Browser: Redirect to /dashboard/
+```
+
 Run ALT-PM with:
 
 ```bash
@@ -89,6 +106,18 @@ code_challenge_method=S256
 ```
 
 The explicit session save is important: the browser leaves ALT-PM immediately after the redirect response, and the callback must be able to read the same `state` from the same session cookie.
+
+## Configuration Flow
+
+```mermaid
+flowchart TD
+    A["DEBUG=True"] --> B["Allow local defaults"]
+    B --> C["Derive discovery URL from OIDC_ISSUER when OIDC_DISCOVERY_URL is empty"]
+    D["DEBUG=False"] --> E["Require explicit OIDC_ISSUER"]
+    D --> F["Require explicit OIDC_DISCOVERY_URL"]
+    D --> G["Require explicit OIDC_CLIENT_ID"]
+    D --> H["Require explicit OIDC_REDIRECT_URI"]
+```
 
 ## Callback Flow
 

@@ -169,7 +169,7 @@ def _oidc_discovery_url(issuer):
     # Development uses ALT-Identity's conventional discovery path to keep local
     # setup small. Production must provide OIDC_DISCOVERY_URL explicitly above.
     discovery_url = _discovery_url_for_issuer(issuer)
-    logger.info("Using OIDC discovery URL derived from OIDC_ISSUER: %s", discovery_url)
+    logger.info("Using OIDC discovery URL derived from OIDC_ISSUER.")
     return discovery_url, "issuer"
 
 
