@@ -1,7 +1,7 @@
 from functools import wraps
 from urllib.parse import urlparse
 
-from django.http import HttpResponseBadRequest
+from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 
@@ -44,28 +44,50 @@ def _validate_user_profile(profile):
     return profile
 
 
+def _wants_json(request):
+    return request.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in request.headers.get("Accept", "")
+
+
+def _login_required_response(request):
+    login_url = reverse("oidcauth:login")
+    if _wants_json(request):
+        response = JsonResponse({"error": "Authentication required.", "login_url": login_url}, status=401)
+        response["Cache-Control"] = "no-store"
+        return response
+    return redirect(login_url)
+
+
+def _configuration_error_response(request, message):
+    if _wants_json(request):
+        response = JsonResponse({"error": message}, status=400)
+        response["Cache-Control"] = "no-store"
+        return response
+    return HttpResponseBadRequest(message)
+
+
 def require_oidc_auth(view_func):
     @wraps(view_func)
     def wrapped(request, *args, **kwargs):
         access_token = request.session.get(ACCESS_TOKEN_SESSION_KEY)
         if not access_token:
-            return redirect(reverse("oidcauth:login"))
+            return _login_required_response(request)
 
         try:
             discovery = fetch_discovery_document()
             if _local_host_alias_mismatch(request, discovery):
                 clear_auth_session(request.session)
-                return HttpResponseBadRequest(
+                return _configuration_error_response(
+                    request,
                     "OIDC provider host must match ALT-PM host for local logout detection. "
-                    "Run ALT-Identity on localhost:8900 and open ALT-PM at localhost:8000."
+                    "Run ALT-Identity on localhost:8900 and open ALT-PM at localhost:8000.",
                 )
             if _provider_session_cookie_required(request, discovery) and not _provider_session_cookie_present(request):
                 clear_auth_session(request.session)
-                return redirect(reverse("oidcauth:login"))
+                return _login_required_response(request)
             request.session[USER_PROFILE_SESSION_KEY] = _validate_user_profile(fetch_user_profile(discovery, access_token))
         except (InvalidUserInfoError, OidcError):
             clear_auth_session(request.session)
-            return redirect(reverse("oidcauth:login"))
+            return _login_required_response(request)
 
         return view_func(request, *args, **kwargs)
 

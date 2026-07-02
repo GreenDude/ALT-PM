@@ -4,6 +4,7 @@ from oidcauth.decorators import require_oidc_auth
 
 from .views import (
     approve_proposed_update_view,
+    auth_check,
     clear_audio_chunks,
     clear_backend_feedback,
     clear_generated_transcript,
@@ -20,6 +21,7 @@ app_name = "dashboard"
 
 urlpatterns = [
     path("", require_oidc_auth(dashboard_home), name="home"),
+    path("auth-check/", require_oidc_auth(auth_check), name="auth-check"),
     path("issue-references/", require_oidc_auth(issue_references_partial), name="issue-references-partial"),
     path("audio-chunks/clear/", require_oidc_auth(clear_audio_chunks), name="clear-audio-chunks"),
     path("backend-feedback/clear/", require_oidc_auth(clear_backend_feedback), name="clear-backend-feedback"),

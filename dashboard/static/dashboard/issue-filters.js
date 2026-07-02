@@ -41,6 +41,13 @@
         });
 
         if (!response.ok) {
+            if (response.status === 401) {
+                const payload = await response.json().catch(() => ({}));
+                if (payload.login_url) {
+                    window.location.href = payload.login_url;
+                    return;
+                }
+            }
             throw new Error("Issue filter update failed.");
         }
 

@@ -109,6 +109,10 @@ class DashboardViewTests(TestCase):
         self.assertContains(response, "Generated transcript")
         self.assertContains(response, reverse("oidcauth:logout"))
         self.assertContains(response, "Log out")
+        self.assertContains(response, f'data-auth-check-url="{reverse("dashboard:auth-check")}"')
+        self.assertContains(response, 'id="recording-upload-trigger"')
+        self.assertContains(response, "auth-preflight-2")
+        self.assertNotContains(response, 'for="recording-upload"')
         self.assertContains(response, "data-panel-id=\"input-queue\"")
         self.assertContains(response, "id=\"issue-filter-feedback\"")
         self.assertContains(response, "No recordings yet")
@@ -142,6 +146,76 @@ class DashboardViewTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], reverse("oidcauth:login"))
+
+    def test_auth_check_reports_authenticated_session(self):
+        response = self.client.get(reverse("dashboard:auth-check"), HTTP_X_REQUESTED_WITH="XMLHttpRequest")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"authenticated": True})
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_auth_check_requires_authentication_before_recording_or_upload(self):
+        session = self.client.session
+        session.pop(ACCESS_TOKEN_SESSION_KEY, None)
+        session.save()
+
+        response = self.client.get(reverse("dashboard:auth-check"), HTTP_X_REQUESTED_WITH="XMLHttpRequest")
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["login_url"], reverse("oidcauth:login"))
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_all_dashboard_button_routes_require_authentication(self):
+        proposal = _proposed_update()
+        routes = [
+            ("get", reverse("dashboard:home")),
+            ("get", reverse("dashboard:auth-check")),
+            ("post", reverse("dashboard:home")),
+            ("get", reverse("dashboard:issue-references-partial")),
+            ("post", reverse("dashboard:clear-audio-chunks")),
+            ("post", reverse("dashboard:clear-backend-feedback")),
+            ("post", reverse("dashboard:clear-proposed-updates")),
+            ("post", reverse("dashboard:approve-proposed-update", args=[proposal.id])),
+            ("post", reverse("dashboard:reject-proposed-update", args=[proposal.id])),
+            ("post", reverse("dashboard:clear-generated-transcript")),
+            ("post", reverse("dashboard:upload-recording-fragment")),
+            ("post", reverse("dashboard:refresh-linear-issues")),
+        ]
+        session = self.client.session
+        session.pop(ACCESS_TOKEN_SESSION_KEY, None)
+        session.save()
+
+        for method, url in routes:
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response["Location"], reverse("oidcauth:login"))
+
+    def test_dashboard_api_calls_return_json_login_required_without_access_token(self):
+        session = self.client.session
+        session.pop(ACCESS_TOKEN_SESSION_KEY, None)
+        session.save()
+        api_calls = [
+            ("get", reverse("dashboard:issue-references-partial")),
+            ("post", reverse("dashboard:upload-recording-fragment")),
+        ]
+
+        for method, url in api_calls:
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.json()["login_url"], reverse("oidcauth:login"))
+
+    def test_dashboard_api_calls_return_json_login_required_when_userinfo_rejects_token(self):
+        self.userinfo_mock.side_effect = InvalidUserInfoError("invalid_token")
+
+        response = self.client.get(
+            reverse("dashboard:issue-references-partial"),
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["login_url"], reverse("oidcauth:login"))
 
     def test_dashboard_redirects_to_login_when_userinfo_subject_is_missing(self):
         session = self.client.session

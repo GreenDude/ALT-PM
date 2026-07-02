@@ -268,6 +268,12 @@ def _show_backend_feedback_for_failed_analysis(request, analysis):
         request.session["backend_feedback_cleared"] = False
 
 
+def auth_check(request):
+    response = JsonResponse({"authenticated": True})
+    response["Cache-Control"] = "no-store"
+    return response
+
+
 def upload_recording_fragment(request):
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed."}, status=405)
