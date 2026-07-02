@@ -1,89 +1,81 @@
 # ALT-PM
 
-## Run locally with Whisper transcription
+ALT-PM is a local product-management assistant. It records or uploads meeting audio, transcribes it, analyzes the transcript for issue updates, and lets the user approve changes before applying them to Linear.
 
-ALT PM records audio in the browser, saves WAV fragments locally, and transcribes them with a configurable local command by default.
+## Documentation
 
-### 1. Install whisper.cpp
+- [Project overview](docs/project-overview.md): architecture, request flow, provider boundaries, and testing map.
+- [Authentication](docs/authentication.md): ALT-Identity OIDC setup, callback host rules, protected routes, and troubleshooting.
+- [LinkedIn summary](docs/overview.md): reusable public-facing project write-up.
 
-On macOS with Homebrew:
+## Quick Start
+
+Install dependencies, prepare the database, and run ALT-PM on the host expected by the local ALT-Identity client:
+
+```bash
+uv run python manage.py migrate
+uv run python manage.py runserver localhost:8000
+```
+
+Open:
+
+```text
+http://localhost:8000/
+```
+
+For the default local auth flow, ALT-Identity should be running at:
+
+```text
+http://localhost:8900
+```
+
+Use `localhost` consistently. The registered local callback is `http://localhost:8000/auth/callback`, and browser cookies do not treat `localhost` and `127.0.0.1` as the same host.
+
+## Local Audio Transcription
+
+ALT-PM uses local `whisper.cpp` transcription by default.
 
 ```bash
 brew install whisper-cpp
-```
-
-Confirm the CLI is available:
-
-```bash
-which whisper-cli
-```
-
-### 2. Download a Whisper model
-
-```bash
 mkdir -p ~/whisper-models
 curl -L -o ~/whisper-models/ggml-base.en.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
 ```
 
-### 3. Configure ALT PM
-
-The default local configuration lives in `config/settings.py`. Django reads shell environment variables first, then falls back to the local settings values:
-
-```text
-ALT_PM_TRANSCRIPTION_PROVIDER = "command"
-ALT_PM_WHISPER_CLI_PATH = shutil.which("whisper-cli")
-ALT_PM_WHISPER_MODEL_PATH = ~/whisper-models/ggml-base.en.bin
-```
-
-Use shell variables for shared, CI, staging, or production environments:
+Optional overrides:
 
 ```bash
 export ALT_PM_WHISPER_CLI_PATH=/opt/homebrew/bin/whisper-cli
 export ALT_PM_WHISPER_MODEL_PATH=$HOME/whisper-models/ggml-base.en.bin
 ```
 
-For local-only development, you can instead edit the matching values in `config/settings.py`. If `whisper-cli` is not on your `PATH`, `ALT_PM_WHISPER_CLI_PATH` must point to the executable. If the model is somewhere else, `ALT_PM_WHISPER_MODEL_PATH` must point to the `.bin` model file. Missing or invalid paths will show as transcript failures in the dashboard instead of preventing Django from starting.
+Missing or invalid Whisper paths are shown as transcript failures in the dashboard rather than blocking Django startup.
 
-To pull Linear issue references, set `LINEAR_API_KEY` in your shell or paste it into `LINEAR_API_KEY` in `config/settings.py`. If no key is configured, ALT PM skips Linear refreshes and continues using any cached issues already in the database.
+## Optional Providers
 
-ALT PM sends transcript analysis prompts to LM Studio by default through its OpenAI-compatible API. The default local values live in `config/settings.py` and can be overridden from the shell:
-
-```text
-ALT_PM_LM_STUDIO_BASE_URL = "http://localhost:1234/v1"
-ALT_PM_LM_STUDIO_API_KEY = "lm-studio"
-ALT_PM_LM_STUDIO_MODEL = "google/gemma-4-e4b"
-ALT_PM_ANALYSIS_TIMEOUT_SECONDS = 300
-ALT_PM_ANALYSIS_LOG_LEVEL = "INFO"
-```
-
-To inspect the exact prompt sent to LM Studio and the raw response returned by LM Studio, run Django with analysis debug logging enabled:
+Linear is optional for local development. Without `LINEAR_API_KEY`, ALT-PM skips Linear refreshes and continues with cached issues.
 
 ```bash
-ALT_PM_ANALYSIS_LOG_LEVEL=DEBUG uv run python manage.py runserver
+export LINEAR_API_KEY=your_linear_key
 ```
 
-Constructor arguments inside the LM Studio adapter are mainly for tests and advanced callers. Omitted arguments fall back to Django settings; explicitly passed values, including `None`, are treated as intentional overrides.
-
-Linear refreshes are skipped when `LINEAR_API_KEY` is missing so local development can continue with cached issues. Applying approved updates to Linear still requires a configured key and will report a clear failure if credentials or cached issue data are missing.
-
-### 4. Prepare and run Django
-
-```bash
-uv run python manage.py migrate
-uv run python manage.py runserver
-```
-
-Open the dashboard at:
-
-```text
-http://127.0.0.1:8000/dashboard/
-```
-
-### Optional: OpenAI transcription mode
+OpenAI transcription can be enabled instead of local Whisper:
 
 ```bash
 export ALT_PM_TRANSCRIPTION_PROVIDER=openai
-export OPENAI_API_KEY=your_api_key_here
-uv run python manage.py runserver
+export OPENAI_API_KEY=your_api_key
+uv run python manage.py runserver localhost:8000
+```
+
+LM Studio is the default analysis provider. Enable debug logging to inspect prompts and raw responses:
+
+```bash
+ALT_PM_ANALYSIS_LOG_LEVEL=DEBUG uv run python manage.py runserver localhost:8000
+```
+
+## Tests
+
+```bash
+uv run python manage.py test
+node --check dashboard/static/dashboard/recorder.js
 ```

@@ -1,0 +1,86 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ page_title }}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{% static 'dashboard/dashboard.css' %}">
+</head>
+<body>
+    <div class="shell">
+        {% if messages %}
+            <section class="message-stack" aria-label="Authentication feedback">
+                {% for message in messages %}
+                    <article class="message-card message-{{ message.tags|default:'info' }}">
+                        <strong>{{ message.tags|title|default:"Info" }}</strong>
+                        <p>{{ message }}</p>
+                    </article>
+                {% endfor %}
+            </section>
+        {% endif %}
+
+        <header class="hero">
+            <div class="hero-copy">
+                <p class="eyebrow">Agentic project coordination</p>
+                <h1>{{ workspace_name }}</h1>
+                <p class="lead">
+                    Review locally transcribed meeting audio, inspect extracted issue references,
+                    and approve proposed tracker updates with ALT-Identity protecting the workflow.
+                </p>
+            </div>
+            <div class="hero-panel">
+                <p class="panel-label">Access</p>
+                {% if username %}
+                    <h2>Signed in</h2>
+                    <ul class="hero-rules">
+                        <li>{{ username }}</li>
+                        {% if learning_goal %}
+                            <li>{{ learning_goal }}</li>
+                        {% endif %}
+                    </ul>
+                {% else %}
+                    <h2>ALT-Identity required</h2>
+                    <ul class="hero-rules">
+                        <li>OpenID Connect</li>
+                        <li>Authorization code flow</li>
+                        <li>PKCE S256</li>
+                    </ul>
+                {% endif %}
+            </div>
+        </header>
+
+        <main class="dashboard-grid">
+            <section class="panel span-8">
+                <div class="panel-head">
+                    <div>
+                        <p class="panel-label">Session</p>
+                        {% if username %}
+                            <h2>Continue to dashboard</h2>
+                        {% else %}
+                            <h2>Start a secure session</h2>
+                        {% endif %}
+                    </div>
+                    <div class="action-row">
+                        {% if username %}
+                            <form action="{{ dashboard_url }}" method="get">
+                                <button class="primary-button" type="submit">Open dashboard</button>
+                            </form>
+                            <form action="{{ logout_url }}" method="get">
+                                <button class="ghost-button" type="submit">Log out</button>
+                            </form>
+                        {% else %}
+                            <form action="{{ login_url }}" method="get">
+                                <button class="primary-button" type="submit">Log in</button>
+                            </form>
+                        {% endif %}
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+</body>
+</html>

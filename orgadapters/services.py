@@ -1,3 +1,9 @@
+"""Issue tracker orchestration.
+
+The service keeps a local cache of tracker issues for analysis context and uses
+that cache when applying approved updates back to the external provider.
+"""
+
 import logging
 
 from django.conf import settings

@@ -11,10 +11,14 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 import os
+import logging
 import shlex
 import shutil
 import tempfile
 from pathlib import Path
+from urllib.parse import urljoin, urlparse
+
+logger = logging.getLogger(__name__)
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -43,6 +47,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'analysisadapters',
     'dashboard',
+    'oidcauth',
     'orgadapters',
     'voiceadapters',
 ]
@@ -124,7 +129,58 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 
+# Keep ALT-PM's session cookie distinct from ALT-Identity's cookie so the
+# callback state and provider login state cannot overwrite each other locally.
+SESSION_COOKIE_NAME = "alt_pm_sessionid"
+
 ALT_PM_RECORDING_FRAGMENT_SECONDS = 900
+
+
+class ConfigurationError(RuntimeError):
+    pass
+
+
+def _required_setting(name, default=""):
+    """Read string settings from env; allow defaults only during development."""
+    raw_value = os.environ.get(name)
+    value = raw_value if raw_value is not None else default if DEBUG else ""
+    if not DEBUG and not (raw_value or "").strip():
+        raise ConfigurationError(f"{name} must be configured when DEBUG is False.")
+    return value
+
+
+def _discovery_url_for_issuer(issuer):
+    """Build the standard discovery URL from a validated absolute issuer URL."""
+    parsed = urlparse(issuer)
+    if not parsed.scheme or not parsed.netloc:
+        raise ConfigurationError("OIDC_ISSUER must be an absolute URL with scheme and host.")
+    return urljoin(f"{issuer.rstrip('/')}/", ".well-known/openid-configuration")
+
+
+def _oidc_discovery_url(issuer):
+    """Return discovery URL source, deriving from issuer only for local defaults."""
+    raw_value = os.environ.get("OIDC_DISCOVERY_URL")
+    if raw_value and raw_value.strip():
+        logger.info("Using OIDC discovery URL from OIDC_DISCOVERY_URL.")
+        return raw_value, "environment"
+    if not DEBUG:
+        raise ConfigurationError("OIDC_DISCOVERY_URL must be configured when DEBUG is False.")
+
+    # Development uses ALT-Identity's conventional discovery path to keep local
+    # setup small. Production must provide OIDC_DISCOVERY_URL explicitly above.
+    discovery_url = _discovery_url_for_issuer(issuer)
+    logger.info("Using OIDC discovery URL derived from OIDC_ISSUER.")
+    return discovery_url, "issuer"
+
+
+# Local defaults match ALT-Identity's development registration. Non-debug
+# environments must set these explicitly so production never trusts localhost.
+OIDC_ISSUER = _required_setting("OIDC_ISSUER", "http://localhost:8900")
+OIDC_DISCOVERY_URL, OIDC_DISCOVERY_URL_SOURCE = _oidc_discovery_url(OIDC_ISSUER)
+OIDC_CLIENT_ID = _required_setting("OIDC_CLIENT_ID", "alt-pm")
+OIDC_REDIRECT_URI = _required_setting("OIDC_REDIRECT_URI", "http://localhost:8000/auth/callback")
+OIDC_PROVIDER_SESSION_COOKIE_NAME = os.environ.get("OIDC_PROVIDER_SESSION_COOKIE_NAME", "alt_identity_sessionid")
+OIDC_SCOPE = os.environ.get("OIDC_SCOPE", "openid profile")
 
 ALT_PM_TRANSCRIPTION_PROVIDER = os.environ.get("ALT_PM_TRANSCRIPTION_PROVIDER", "command")
 LOCAL_WHISPER_CLI_PATH = shutil.which("whisper-cli") or ""

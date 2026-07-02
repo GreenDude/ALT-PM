@@ -4,12 +4,15 @@
     const statusNode = document.getElementById("recording-status");
     const timerNode = document.getElementById("recording-timer");
     const uploadForm = document.querySelector(".upload-form");
+    const uploadTrigger = document.getElementById("recording-upload-trigger");
+    const recordingInput = document.getElementById("recording-upload");
 
-    if (!configNode || !toggleButton || !statusNode || !timerNode || !uploadForm) {
+    if (!configNode || !toggleButton || !statusNode || !timerNode || !uploadForm || !uploadTrigger || !recordingInput) {
         return;
     }
 
     const fragmentSeconds = Number.parseInt(configNode.dataset.fragmentSeconds || "900", 10);
+    const authCheckUrl = configNode.dataset.authCheckUrl;
     const uploadUrl = configNode.dataset.uploadUrl;
     const csrfTokenInput = uploadForm.querySelector("input[name='csrfmiddlewaretoken']");
     const csrfToken = csrfTokenInput ? csrfTokenInput.value : "";
@@ -48,6 +51,34 @@
         toggleButton.textContent = "Stop recording";
         statusNode.textContent = "Recording";
         statusNode.classList.add("is-recording");
+    };
+
+    const redirectToLogin = (loginUrl) => {
+        window.location.href = loginUrl || "/auth/login/";
+    };
+
+    // Check auth before browser side effects: microphone prompts and file picker
+    // dialogs should not open after the ALT-Identity session has ended.
+    const ensureAuthenticated = async () => {
+        const response = await fetch(authCheckUrl, {
+            headers: {
+                "X-Requested-With": "XMLHttpRequest",
+            },
+            credentials: "same-origin",
+            cache: "no-store",
+        });
+
+        if (response.ok) {
+            return true;
+        }
+
+        const payload = await response.json().catch(() => ({}));
+        if (response.status === 401 && payload.login_url) {
+            redirectToLogin(payload.login_url);
+            return false;
+        }
+
+        throw new Error(payload.error || "Authentication check failed.");
     };
 
     const floatTo16BitPCM = (view, offset, input) => {
@@ -117,6 +148,10 @@
 
         if (!response.ok) {
             const payload = await response.json().catch(() => ({}));
+            if (response.status === 401 && payload.login_url) {
+                redirectToLogin(payload.login_url);
+                return;
+            }
             throw new Error(payload.error || "Recording fragment upload failed.");
         }
     };
@@ -233,6 +268,10 @@
         toggleButton.disabled = true;
 
         try {
+            const authenticated = await ensureAuthenticated();
+            if (!authenticated) {
+                return;
+            }
             mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
             shouldContinueRecording = true;
             isStopping = false;
@@ -243,7 +282,7 @@
             startFragment();
         } catch (error) {
             console.error(error);
-            window.alert("Microphone access was not granted.");
+            window.alert(error.message || "Microphone access was not granted.");
             finalizeStop();
         } finally {
             toggleButton.disabled = false;
@@ -271,6 +310,61 @@
             return;
         }
         startRecording();
+    });
+
+    uploadTrigger.addEventListener("click", async () => {
+        uploadTrigger.disabled = true;
+        try {
+            const authenticated = await ensureAuthenticated();
+            if (!authenticated) {
+                return;
+            }
+            recordingInput.click();
+        } catch (error) {
+            console.error(error);
+            window.alert(error.message || "Authentication check failed.");
+        } finally {
+            uploadTrigger.disabled = false;
+        }
+    });
+
+    uploadForm.addEventListener("submit", async (event) => {
+        if (uploadForm.dataset.authenticatedSubmit === "true") {
+            delete uploadForm.dataset.authenticatedSubmit;
+            return;
+        }
+
+        event.preventDefault();
+        const submitter = event.submitter || null;
+        try {
+            const authenticated = await ensureAuthenticated();
+            if (!authenticated) {
+                return;
+            }
+            uploadForm.dataset.authenticatedSubmit = "true";
+            if (typeof uploadForm.requestSubmit === "function") {
+                if (submitter) {
+                    uploadForm.requestSubmit(submitter);
+                } else {
+                    uploadForm.requestSubmit();
+                }
+                return;
+            }
+            uploadForm.submit();
+        } catch (error) {
+            console.error(error);
+            window.alert(error.message || "Authentication check failed.");
+        }
+    });
+
+    recordingInput.addEventListener("change", () => {
+        if (recordingInput.files.length) {
+            if (typeof uploadForm.requestSubmit === "function") {
+                uploadForm.requestSubmit();
+                return;
+            }
+            uploadForm.dispatchEvent(new Event("submit", { cancelable: true }));
+        }
     });
 
     setIdleUi();

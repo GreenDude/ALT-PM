@@ -3,8 +3,10 @@ from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from oidcauth.services import ACCESS_TOKEN_SESSION_KEY, InvalidUserInfoError, USER_PROFILE_SESSION_KEY
+
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -68,6 +70,28 @@ def _proposed_update(update_type="Status update", status="Pending", proposed_val
 
 
 class DashboardViewTests(TestCase):
+    def setUp(self):
+        session = self.client.session
+        session[ACCESS_TOKEN_SESSION_KEY] = "test-access-token"
+        session.save()
+        self.userinfo_patch = patch(
+            "oidcauth.decorators.fetch_user_profile",
+            return_value={"sub": "1", "preferred_username": "demo", "learning_goal": "Explore local auth flows"},
+        )
+        self.discovery_patch = patch(
+            "oidcauth.decorators.fetch_discovery_document",
+            return_value={"userinfo_endpoint": "http://localhost:8000/auth/userinfo"},
+        )
+        self.analysis_patch = patch("dashboard.views.analyze_new_transcripts", return_value=None)
+        self.userinfo_mock = self.userinfo_patch.start()
+        self.discovery_patch.start()
+        self.analysis_patch.start()
+
+    def tearDown(self):
+        self.analysis_patch.stop()
+        self.discovery_patch.stop()
+        self.userinfo_patch.stop()
+
     def test_dashboard_home_renders(self):
         with TemporaryDirectory() as temp_dir:
             with (
@@ -83,6 +107,12 @@ class DashboardViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "ALT PM Dashboard")
         self.assertContains(response, "Generated transcript")
+        self.assertContains(response, reverse("oidcauth:logout"))
+        self.assertContains(response, "Log out")
+        self.assertContains(response, f'data-auth-check-url="{reverse("dashboard:auth-check")}"')
+        self.assertContains(response, 'id="recording-upload-trigger"')
+        self.assertContains(response, "auth-preflight-2")
+        self.assertNotContains(response, 'for="recording-upload"')
         self.assertContains(response, "data-panel-id=\"input-queue\"")
         self.assertContains(response, "id=\"issue-filter-feedback\"")
         self.assertContains(response, "No recordings yet")
@@ -91,6 +121,193 @@ class DashboardViewTests(TestCase):
         self.assertContains(response, "No proposed updates")
         self.assertNotContains(response, "sprint-sync-2026-06-24-part-01.wav")
         self.assertNotContains(response, "Linear adapter MVP")
+
+    def test_dashboard_redirects_to_login_when_userinfo_rejects_token(self):
+        session = self.client.session
+        session[ACCESS_TOKEN_SESSION_KEY] = "stale-access-token"
+        session[USER_PROFILE_SESSION_KEY] = {"sub": "1", "preferred_username": "demo"}
+        session.save()
+        self.userinfo_mock.side_effect = InvalidUserInfoError("invalid_token")
+
+        response = self.client.get(reverse("dashboard:home"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], reverse("oidcauth:login"))
+        session = self.client.session
+        self.assertNotIn(ACCESS_TOKEN_SESSION_KEY, session)
+        self.assertNotIn(USER_PROFILE_SESSION_KEY, session)
+
+    def test_dashboard_redirects_to_login_when_access_token_is_missing(self):
+        session = self.client.session
+        session.pop(ACCESS_TOKEN_SESSION_KEY, None)
+        session.save()
+
+        response = self.client.get(reverse("dashboard:home"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], reverse("oidcauth:login"))
+
+    def test_auth_check_reports_authenticated_session(self):
+        response = self.client.get(reverse("dashboard:auth-check"), HTTP_X_REQUESTED_WITH="XMLHttpRequest")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"authenticated": True})
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_auth_check_requires_authentication_before_recording_or_upload(self):
+        session = self.client.session
+        session.pop(ACCESS_TOKEN_SESSION_KEY, None)
+        session.save()
+
+        response = self.client.get(reverse("dashboard:auth-check"), HTTP_X_REQUESTED_WITH="XMLHttpRequest")
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["login_url"], reverse("oidcauth:login"))
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_all_dashboard_button_routes_require_authentication(self):
+        proposal = _proposed_update()
+        routes = [
+            ("get", reverse("dashboard:home")),
+            ("get", reverse("dashboard:auth-check")),
+            ("post", reverse("dashboard:home")),
+            ("get", reverse("dashboard:issue-references-partial")),
+            ("post", reverse("dashboard:clear-audio-chunks")),
+            ("post", reverse("dashboard:clear-backend-feedback")),
+            ("post", reverse("dashboard:clear-proposed-updates")),
+            ("post", reverse("dashboard:approve-proposed-update", args=[proposal.id])),
+            ("post", reverse("dashboard:reject-proposed-update", args=[proposal.id])),
+            ("post", reverse("dashboard:clear-generated-transcript")),
+            ("post", reverse("dashboard:upload-recording-fragment")),
+            ("post", reverse("dashboard:refresh-linear-issues")),
+        ]
+        session = self.client.session
+        session.pop(ACCESS_TOKEN_SESSION_KEY, None)
+        session.save()
+
+        for method, url in routes:
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response["Location"], reverse("oidcauth:login"))
+
+    def test_dashboard_api_calls_return_json_login_required_without_access_token(self):
+        session = self.client.session
+        session.pop(ACCESS_TOKEN_SESSION_KEY, None)
+        session.save()
+        api_calls = [
+            ("get", reverse("dashboard:issue-references-partial")),
+            ("post", reverse("dashboard:upload-recording-fragment")),
+        ]
+
+        for method, url in api_calls:
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.json()["login_url"], reverse("oidcauth:login"))
+
+    def test_dashboard_api_calls_return_json_login_required_when_userinfo_rejects_token(self):
+        self.userinfo_mock.side_effect = InvalidUserInfoError("invalid_token")
+
+        response = self.client.get(
+            reverse("dashboard:issue-references-partial"),
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["login_url"], reverse("oidcauth:login"))
+
+    def test_dashboard_redirects_to_login_when_userinfo_subject_is_missing(self):
+        session = self.client.session
+        session[ACCESS_TOKEN_SESSION_KEY] = "token-with-bad-profile"
+        session.save()
+        self.userinfo_mock.return_value = {"preferred_username": "demo"}
+
+        response = self.client.get(reverse("dashboard:home"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], reverse("oidcauth:login"))
+        session = self.client.session
+        self.assertNotIn(ACCESS_TOKEN_SESSION_KEY, session)
+        self.assertNotIn(USER_PROFILE_SESSION_KEY, session)
+
+    @override_settings(
+        OIDC_ISSUER="http://localhost:8900",
+        OIDC_PROVIDER_SESSION_COOKIE_NAME="alt_identity_sessionid",
+        ALLOWED_HOSTS=["localhost", "testserver"],
+    )
+    def test_dashboard_redirects_to_login_when_provider_session_cookie_is_missing(self):
+        self.discovery_patch.stop()
+        self.discovery_patch = patch(
+            "oidcauth.decorators.fetch_discovery_document",
+            return_value={
+                "issuer": "http://localhost:8900",
+                "userinfo_endpoint": "http://localhost:8900/auth/userinfo",
+            },
+        )
+        self.discovery_patch.start()
+        session = self.client.session
+        session[ACCESS_TOKEN_SESSION_KEY] = "still-valid-access-token"
+        session[USER_PROFILE_SESSION_KEY] = {"sub": "1", "preferred_username": "demo"}
+        session.save()
+
+        response = self.client.get(reverse("dashboard:home"), HTTP_HOST="localhost:8000")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], reverse("oidcauth:login"))
+        session = self.client.session
+        self.assertNotIn(ACCESS_TOKEN_SESSION_KEY, session)
+        self.assertNotIn(USER_PROFILE_SESSION_KEY, session)
+
+    @override_settings(
+        OIDC_ISSUER="http://localhost:8900",
+        OIDC_PROVIDER_SESSION_COOKIE_NAME="alt_identity_sessionid",
+        ALLOWED_HOSTS=["localhost", "testserver"],
+    )
+    def test_dashboard_allows_valid_token_when_provider_session_cookie_is_present(self):
+        self.client.cookies["alt_identity_sessionid"] = "provider-session"
+
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("dashboard.views.TEMP_RECORDINGS_DIR", Path(temp_dir)),
+                patch("dashboard.views.get_successful_transcripts", return_value=[]),
+                patch("dashboard.views.get_failed_transcripts", return_value=[]),
+                patch("dashboard.views.refresh_issue_cache"),
+                patch("dashboard.views.get_cached_issue_references", return_value=[]),
+                patch("dashboard.views.analyze_new_transcripts", return_value=None),
+            ):
+                response = self.client.get(reverse("dashboard:home"), HTTP_HOST="localhost:8000")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "ALT PM Dashboard")
+
+    @override_settings(
+        OIDC_ISSUER="http://localhost:8900",
+        OIDC_PROVIDER_SESSION_COOKIE_NAME="alt_identity_sessionid",
+        ALLOWED_HOSTS=["localhost", "testserver"],
+    )
+    def test_dashboard_rejects_localhost_127_provider_host_mismatch(self):
+        self.discovery_patch.stop()
+        self.discovery_patch = patch(
+            "oidcauth.decorators.fetch_discovery_document",
+            return_value={
+                "issuer": "http://127.0.0.1:8900",
+                "userinfo_endpoint": "http://127.0.0.1:8900/auth/userinfo",
+            },
+        )
+        self.discovery_patch.start()
+        session = self.client.session
+        session[ACCESS_TOKEN_SESSION_KEY] = "still-valid-access-token"
+        session[USER_PROFILE_SESSION_KEY] = {"sub": "1", "preferred_username": "demo"}
+        session.save()
+
+        response = self.client.get(reverse("dashboard:home"), HTTP_HOST="localhost:8000")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(response, "OIDC provider host must match ALT-PM host", status_code=400)
+        session = self.client.session
+        self.assertNotIn(ACCESS_TOKEN_SESSION_KEY, session)
+        self.assertNotIn(USER_PROFILE_SESSION_KEY, session)
 
     def test_dashboard_renders_linear_issue_identifiers_as_links(self):
         TrackerIssue.objects.create(

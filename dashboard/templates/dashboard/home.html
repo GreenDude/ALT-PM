@@ -13,6 +13,7 @@
 <body>
     <div
         id="recording-config"
+        data-auth-check-url="{% url 'dashboard:auth-check' %}"
         data-upload-url="{{ recording_upload_url }}"
         data-fragment-seconds="{{ recording_fragment_seconds }}"
     ></div>
@@ -39,7 +40,14 @@
                 </p>
             </div>
             <div class="hero-panel">
-                <p class="panel-label">Workflow guardrails</p>
+                <div class="panel-head">
+                    <div>
+                        <p class="panel-label">Workflow guardrails</p>
+                    </div>
+                    <form action="{% url 'oidcauth:logout' %}" method="get">
+                        <button class="ghost-button" type="submit">Log out</button>
+                    </form>
+                </div>
                 <ul class="hero-rules">
                     <li>No automatic issue updates</li>
                     <li>Local transcription by default</li>
@@ -86,13 +94,12 @@
                         </form>
                         <form class="upload-form" action="{% url 'dashboard:home' %}" method="post" enctype="multipart/form-data">
                             {% csrf_token %}
-                            <label class="upload-button" for="recording-upload">Upload recording</label>
+                            <button class="upload-button" id="recording-upload-trigger" type="button">Upload recording</button>
                             <input
                                 id="recording-upload"
                                 name="recording"
                                 type="file"
                                 accept=".mp3,.wav,.m4a,.ogg,audio/*"
-                                onchange="if (this.files.length) { this.form.submit(); }"
                             >
                         </form>
                         <button class="ghost-button" id="record-toggle" type="button">Start recording</button>
@@ -343,7 +350,7 @@
             </form>
         </section>
     </div>
-    <script src="{% static 'dashboard/recorder.js' %}"></script>
+    <script src="{% static 'dashboard/recorder.js' %}?v=auth-preflight-2"></script>
     <script src="{% static 'dashboard/collapsible-panels.js' %}"></script>
     <script src="{% static 'dashboard/issue-filters.js' %}"></script>
     <script src="{% static 'dashboard/transcript-modal.js' %}"></script>
