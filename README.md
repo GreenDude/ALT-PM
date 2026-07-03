@@ -6,7 +6,7 @@ ALT-PM is a local product-management assistant. It records or uploads meeting au
 
 - [Project overview](docs/project-overview.md): architecture, request flow, provider boundaries, and testing map.
 - [Authentication](docs/authentication.md): ALT-Identity OIDC setup, callback host rules, protected routes, and troubleshooting.
-- [LinkedIn summary](docs/overview.md): reusable public-facing project write-up.
+- [Project overview](docs/overview.md): reusable public-facing project write-up.
 
 ## Quick Start
 
